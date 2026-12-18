@@ -265,6 +265,13 @@ WT_MODULE_BLOCK = r"""
       const value = branches[key]
       return typeof value === 'string' ? value : ''
     }
+    // fusion: an earlier branch-emoji picker could save `emoji:emoji:...`
+    // (double prefix). Normalize one duplicated prefix on read/seed so both
+    // the badge and the picker recover without user action.
+    const fusionWtNormalizeIconValue = (value) => {
+      const text = typeof value === 'string' ? value : ''
+      return text.startsWith(ICON_EMOJI_PREFIX + ICON_EMOJI_PREFIX) ? text.slice(ICON_EMOJI_PREFIX.length) : text
+    }
 
 """
 
@@ -317,20 +324,20 @@ WT_NEST_BLOCK = r"""
           // Visible feedback: the browser already owns an error modal.
           setErrorText(t('wt.session.createFailed', { detail: errorDetail(value) || 'unknown error' }))
         }
-        // browserInjected is evaluated once and cached by the slot renderer,
-        // so read the remote service LIVE through the getter (late arrival).
-        let remote = null
-        try { remote = typeof remoteFaceOf === 'function' ? remoteFaceOf() : null } catch (error) { remote = null }
-        if (!remote || !remote.session || typeof remote.session.create !== 'function') {
-          fail('remote.session.create unavailable')
+        // Use the official client `sessions` service (ctx.get('sessions')).
+        // sessions.create({cwd}) runs manager.create + projectList and returns
+        // the new sessionId string; on failure it throws (SessionCreateError).
+        // Read it through the getter prop: the slot renderer caches injects.
+        let sessionsService = null
+        try { sessionsService = typeof sessionsFaceOf === 'function' ? sessionsFaceOf() : null } catch (error) { sessionsService = null }
+        if (!sessionsService || typeof sessionsService.create !== 'function') {
+          fail('sessions.create unavailable')
           return
         }
         Promise.resolve()
-          .then(() => remote.session.create({ cwd: wt.path }))
-          .then((result) => {
-            if (!result || result.ok !== true) { fail(result); return }
-            const sessionId = result.value && result.value.sessionId
-            if (sessionId === undefined || sessionId === null) { fail('missing sessionId'); return }
+          .then(() => sessionsService.create({ cwd: wt.path }))
+          .then((sessionId) => {
+            if (typeof sessionId !== 'string' || sessionId === '') { fail('missing sessionId'); return }
             // `open` is the injected uiWorkspace.openSession wrapper.
             if (typeof open === 'function') open(sessionId)
             else fail('openSession unavailable')
@@ -1392,7 +1399,7 @@ def apply_session_icon_patch(better: str) -> str:
 #   - workspace branch (repo-info), worktree "current" marker;
 #   - worktree-only GitHub-style labels with auto branch-prefix defaults and
 #     a manual override stored in the worktree styling entry (`labels`);
-#   - worktree new-session uses remote.session.create({cwd}) and open() — no
+#   - worktree new-session uses sessions.create({cwd}) and open() — no
 #     createWorkspace / workspace registration;
 #   - worktree expansion shows its sessions instead of the old detail row.
 # Labels ride the existing styling entry without touching the appearance data
@@ -1542,7 +1549,7 @@ WORKTREE_MANAGEMENT_PATCHES = [
         "        worktreeFace,\n"
         "        contextMenuFaceOf, setMenuBridge,\n",
         "        worktreeFace,\n"
-        "        remoteFaceOf,\n"
+        "        sessionsFaceOf,\n"
         "        contextMenuFaceOf, setMenuBridge,\n",
         "browser remote prop",
     ),
@@ -1551,10 +1558,10 @@ WORKTREE_MANAGEMENT_PATCHES = [
         "        open: (sessionId) => { uiWorkspace.openSession(sessionId) },\n",
         "        startSession: (workspaceId) => { uiWorkspace.startSession(workspaceId) },\n"
         "        open: (sessionId) => { uiWorkspace.openSession(sessionId) },\n"
-        "        // fusion: worktree new-session uses remote.session.create({cwd});\n"
-        "        // a live getter (the slot renderer caches the inject result, and\n"
-        "        // remote may arrive/activate after apply() captured it).\n"
-        "        remoteFaceOf: () => fusionRemoteOf(),\n",
+        "        // fusion: worktree new-session uses the official client sessions\n"
+        "        // service (create({cwd}) -> sessionId string; projectList included).\n"
+        "        // Getter form: the slot renderer caches the inject result.\n"
+        "        sessionsFaceOf: () => sessions,\n",
         "browser inject remote",
     ),
 ]
@@ -1620,7 +1627,7 @@ WORKTREE_FOLLOWUP_PATCHES = [
         "      const branchOptions = branchStyle && typeof branchStyle === 'object' ? branchStyle : null\n"
         "      const showBranchLabel = !!branchLabel && (!branchOptions || branchOptions.show !== false)\n"
         "      const branchColorValue = branchOptions && typeof branchOptions.color === 'string' && colorToRgb(branchOptions.color) ? branchOptions.color : ''\n"
-        "      const branchIconValue = branchOptions && typeof branchOptions.icon === 'string' ? branchOptions.icon : ''\n"
+        "      const branchIconValue = fusionWtNormalizeIconValue(branchOptions && branchOptions.icon)\n"
         "      const branchStyleInline = branchColorValue\n"
         "        ? { color: branchColorValue, background: 'color-mix(in srgb, ' + branchColorValue + ' 18%, transparent)' }\n"
         "        : undefined\n"
@@ -1669,7 +1676,7 @@ WORKTREE_FOLLOWUP_PATCHES = [
         "          ? seed.labels.filter((label) => typeof label === 'string' && label !== '')\n"
         "          : undefined)\n"
         "        setBranchDraft(kind === 'workspace' && seed && seed.branch && typeof seed.branch === 'object'\n"
-        "          ? { show: seed.branch.show !== false, color: typeof seed.branch.color === 'string' ? seed.branch.color : '', icon: typeof seed.branch.icon === 'string' ? seed.branch.icon : '' }\n"
+        "          ? { show: seed.branch.show !== false, color: typeof seed.branch.color === 'string' ? seed.branch.color : '', icon: fusionWtNormalizeIconValue(seed.branch.icon) }\n"
         "          : null)\n"
         "      }, [open, seedKey])\n",
         "dialog branch seed",
@@ -1772,13 +1779,13 @@ WORKTREE_FOLLOWUP_PATCHES = [
         "                        onClick: () => setBranchDraft((prev) => ({ ...(prev || {}), icon: mode })),\n"
         "                      }, iconOf(mode, false))),\n"
         "                      EMOJI_CHOICES.map((emoji) => E('button', {\n"
-        "                        key: 'emoji:' + emoji,\n"
+        "                        key: emoji,\n"
         "                        type: 'button',\n"
-        "                        className: cls('bw-icon-cell', 'bw-emoji-cell', branchDraftIcon === ICON_EMOJI_PREFIX + emoji && 'bw-icon-cell-active'),\n"
-        "                        title: emoji,\n"
-        "                        'aria-label': emoji,\n"
-        "                        onClick: () => setBranchDraft((prev) => ({ ...(prev || {}), icon: ICON_EMOJI_PREFIX + emoji })),\n"
-        "                      }, E('span', { className: 'bw-icon-emoji', 'aria-hidden': true }, emoji))),\n"
+        "                        className: cls('bw-icon-cell', 'bw-emoji-cell', branchDraftIcon === emoji && 'bw-icon-cell-active'),\n"
+        "                        title: emoji.slice(ICON_EMOJI_PREFIX.length),\n"
+        "                        'aria-label': emoji.slice(ICON_EMOJI_PREFIX.length),\n"
+        "                        onClick: () => setBranchDraft((prev) => ({ ...(prev || {}), icon: emoji })),\n"
+        "                      }, E('span', { className: 'bw-icon-emoji', 'aria-hidden': true }, emoji.slice(ICON_EMOJI_PREFIX.length)))),\n"
         "                    ),\n"
         "                  ),\n"
         "                ),\n"
@@ -1808,33 +1815,6 @@ WORKTREE_FOLLOWUP_PATCHES = [
         "          // fusion: optional branch-badge settings stored on the workspace entry.\n"
         "          branchStyle: (styleEntry('workspace:' + workspace.workspaceId) || {}).branch,\n",
         "workspace branchStyle",
-    ),
-    (
-        "      const browserInjected = () => ({\n",
-        "      // fusion: read the remote service LIVE. browserInjected is evaluated\n"
-        "      // once and cached by the slot renderer, so a value captured there can\n"
-        "      // be the undefined/partial state from apply-time (remote late arrival).\n"
-        "      const fusionRemoteOf = () => {\n"
-        "        try {\n"
-        "          if (typeof ctx.get === 'function') {\n"
-        "            const byGet = ctx.get('remote')\n"
-        "            if (byGet) {\n"
-        "              if (byGet.session && typeof byGet.session.create === 'function') return byGet\n"
-        "              try {\n"
-        "                const sessionNamespace = ctx.get('remote.session')\n"
-        "                if (sessionNamespace && typeof sessionNamespace.create === 'function') return { session: sessionNamespace }\n"
-        "              } catch (error) { /* session namespace not active yet */ }\n"
-        "            }\n"
-        "          }\n"
-        "        } catch (error) { /* remote service not active yet */ }\n"
-        "        try {\n"
-        "          const byProperty = ctx.remote\n"
-        "          if (byProperty && byProperty.session && typeof byProperty.session.create === 'function') return byProperty\n"
-        "        } catch (error) { /* remote is not on this fiber's path yet */ }\n"
-        "        return null\n"
-        "      }\n"
-        "      const browserInjected = () => ({\n",
-        "live remote getter",
     ),
 ]
 

@@ -2768,7 +2768,7 @@ window.__ModuleLoader__.load({
       const branchOptions = branchStyle && typeof branchStyle === 'object' ? branchStyle : null
       const showBranchLabel = !!branchLabel && (!branchOptions || branchOptions.show !== false)
       const branchColorValue = branchOptions && typeof branchOptions.color === 'string' && colorToRgb(branchOptions.color) ? branchOptions.color : ''
-      const branchIconValue = branchOptions && typeof branchOptions.icon === 'string' ? branchOptions.icon : ''
+      const branchIconValue = fusionWtNormalizeIconValue(branchOptions && branchOptions.icon)
       const branchStyleInline = branchColorValue
         ? { color: branchColorValue, background: 'color-mix(in srgb, ' + branchColorValue + ' 18%, transparent)' }
         : undefined
@@ -3967,7 +3967,7 @@ window.__ModuleLoader__.load({
           ? seed.labels.filter((label) => typeof label === 'string' && label !== '')
           : undefined)
         setBranchDraft(kind === 'workspace' && seed && seed.branch && typeof seed.branch === 'object'
-          ? { show: seed.branch.show !== false, color: typeof seed.branch.color === 'string' ? seed.branch.color : '', icon: typeof seed.branch.icon === 'string' ? seed.branch.icon : '' }
+          ? { show: seed.branch.show !== false, color: typeof seed.branch.color === 'string' ? seed.branch.color : '', icon: fusionWtNormalizeIconValue(seed.branch.icon) }
           : null)
       }, [open, seedKey])
       if (!open) return null
@@ -4111,13 +4111,13 @@ window.__ModuleLoader__.load({
                         onClick: () => setBranchDraft((prev) => ({ ...(prev || {}), icon: mode })),
                       }, iconOf(mode, false))),
                       EMOJI_CHOICES.map((emoji) => E('button', {
-                        key: 'emoji:' + emoji,
+                        key: emoji,
                         type: 'button',
-                        className: cls('bw-icon-cell', 'bw-emoji-cell', branchDraftIcon === ICON_EMOJI_PREFIX + emoji && 'bw-icon-cell-active'),
-                        title: emoji,
-                        'aria-label': emoji,
-                        onClick: () => setBranchDraft((prev) => ({ ...(prev || {}), icon: ICON_EMOJI_PREFIX + emoji })),
-                      }, E('span', { className: 'bw-icon-emoji', 'aria-hidden': true }, emoji))),
+                        className: cls('bw-icon-cell', 'bw-emoji-cell', branchDraftIcon === emoji && 'bw-icon-cell-active'),
+                        title: emoji.slice(ICON_EMOJI_PREFIX.length),
+                        'aria-label': emoji.slice(ICON_EMOJI_PREFIX.length),
+                        onClick: () => setBranchDraft((prev) => ({ ...(prev || {}), icon: emoji })),
+                      }, E('span', { className: 'bw-icon-emoji', 'aria-hidden': true }, emoji.slice(ICON_EMOJI_PREFIX.length)))),
                     ),
                   ),
                 ),
@@ -4803,7 +4803,7 @@ window.__ModuleLoader__.load({
         officialT,
         presetFaceOf,
         worktreeFace,
-        remoteFaceOf,
+        sessionsFaceOf,
         contextMenuFaceOf, setMenuBridge,
         t,
       } = props
@@ -7307,20 +7307,20 @@ window.__ModuleLoader__.load({
           // Visible feedback: the browser already owns an error modal.
           setErrorText(t('wt.session.createFailed', { detail: errorDetail(value) || 'unknown error' }))
         }
-        // browserInjected is evaluated once and cached by the slot renderer,
-        // so read the remote service LIVE through the getter (late arrival).
-        let remote = null
-        try { remote = typeof remoteFaceOf === 'function' ? remoteFaceOf() : null } catch (error) { remote = null }
-        if (!remote || !remote.session || typeof remote.session.create !== 'function') {
-          fail('remote.session.create unavailable')
+        // Use the official client `sessions` service (ctx.get('sessions')).
+        // sessions.create({cwd}) runs manager.create + projectList and returns
+        // the new sessionId string; on failure it throws (SessionCreateError).
+        // Read it through the getter prop: the slot renderer caches injects.
+        let sessionsService = null
+        try { sessionsService = typeof sessionsFaceOf === 'function' ? sessionsFaceOf() : null } catch (error) { sessionsService = null }
+        if (!sessionsService || typeof sessionsService.create !== 'function') {
+          fail('sessions.create unavailable')
           return
         }
         Promise.resolve()
-          .then(() => remote.session.create({ cwd: wt.path }))
-          .then((result) => {
-            if (!result || result.ok !== true) { fail(result); return }
-            const sessionId = result.value && result.value.sessionId
-            if (sessionId === undefined || sessionId === null) { fail('missing sessionId'); return }
+          .then(() => sessionsService.create({ cwd: wt.path }))
+          .then((sessionId) => {
+            if (typeof sessionId !== 'string' || sessionId === '') { fail('missing sessionId'); return }
             // `open` is the injected uiWorkspace.openSession wrapper.
             if (typeof open === 'function') open(sessionId)
             else fail('openSession unavailable')
@@ -8957,6 +8957,13 @@ window.__ModuleLoader__.load({
       const value = branches[key]
       return typeof value === 'string' ? value : ''
     }
+    // fusion: an earlier branch-emoji picker could save `emoji:emoji:...`
+    // (double prefix). Normalize one duplicated prefix on read/seed so both
+    // the badge and the picker recover without user action.
+    const fusionWtNormalizeIconValue = (value) => {
+      const text = typeof value === 'string' ? value : ''
+      return text.startsWith(ICON_EMOJI_PREFIX + ICON_EMOJI_PREFIX) ? text.slice(ICON_EMOJI_PREFIX.length) : text
+    }
 
     async function apply(ctx) {
       // Both faces ship as official package-local chunks (client.*.js), fetched
@@ -9373,28 +9380,6 @@ window.__ModuleLoader__.load({
         getSnapshot: () => (remote && remote.$host) || {},
         subscribe: (listener) => (typeof ctx.on === 'function' ? ctx.on('connection/reset', listener) : () => {}),
       }
-      // fusion: read the remote service LIVE. browserInjected is evaluated
-      // once and cached by the slot renderer, so a value captured there can
-      // be the undefined/partial state from apply-time (remote late arrival).
-      const fusionRemoteOf = () => {
-        try {
-          if (typeof ctx.get === 'function') {
-            const byGet = ctx.get('remote')
-            if (byGet) {
-              if (byGet.session && typeof byGet.session.create === 'function') return byGet
-              try {
-                const sessionNamespace = ctx.get('remote.session')
-                if (sessionNamespace && typeof sessionNamespace.create === 'function') return { session: sessionNamespace }
-              } catch (error) { /* session namespace not active yet */ }
-            }
-          }
-        } catch (error) { /* remote service not active yet */ }
-        try {
-          const byProperty = ctx.remote
-          if (byProperty && byProperty.session && typeof byProperty.session.create === 'function') return byProperty
-        } catch (error) { /* remote is not on this fiber's path yet */ }
-        return null
-      }
       const browserInjected = () => ({
         // Official 'workspace' dictionary translate (menu copy follows upstream);
         // null when the bind failed — the menu then uses the aligned bw copy.
@@ -9457,10 +9442,10 @@ window.__ModuleLoader__.load({
         },
         startSession: (workspaceId) => { uiWorkspace.startSession(workspaceId) },
         open: (sessionId) => { uiWorkspace.openSession(sessionId) },
-        // fusion: worktree new-session uses remote.session.create({cwd});
-        // a live getter (the slot renderer caches the inject result, and
-        // remote may arrive/activate after apply() captured it).
-        remoteFaceOf: () => fusionRemoteOf(),
+        // fusion: worktree new-session uses the official client sessions
+        // service (create({cwd}) -> sessionId string; projectList included).
+        // Getter form: the slot renderer caches the inject result.
+        sessionsFaceOf: () => sessions,
         searchSessions,
         searchResultLimit: sessions.searchResultLimit !== undefined ? sessions.searchResultLimit : 20,
         renameSession,
