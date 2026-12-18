@@ -897,6 +897,73 @@ APPEARANCE_IA_PATCHES = [
 # .bw-dialog-input-row gains flex-wrap (the overflow bug); the dialog gets a
 # wider, still-responsive cap; sections, the RGB disclosure and focus rings are
 # new. Every colour comes from a host token, so light/dark both follow.
+# ---- CSS: unboxed segmented buttons + icon cells (Customize dialog only) ---
+#
+# Why this is SCOPED and not an edit of the upstream `.bw-seg-btn` rule:
+#   upstream defines `.bw-seg-btn` TWICE (styles.js:98 borderless/13px, and
+#   styles.js:215 with a 1px border/12px). CSS has no per-component scope, so
+#   the later rule wins for EVERY user of the class — that is why the dialog
+#   buttons get boxed. But the class is shared: SessionLimitField (:1294),
+#   renderNodes (:2096) and the settings page (:4020/:4062/:4098) all render
+#   `bw-seg-btn` too, and `.bw-seg` is likewise defined twice (:97 bordered
+#   group, :214 unbordered). Editing :215 would restyle the settings page and
+#   the new-group dialog as well, which is exactly the "don't break the other
+#   consumers" risk.
+#
+#   So the upstream rules stay byte-identical and the unboxed treatment is
+#   scoped under `.bw-custom-dialog`, which is this dialog's own Modal
+#   className. Specificity (0,2,0) beats the upstream (0,1,0), so it wins
+#   regardless of source order.
+#
+#   The `.bw-seg-btn+.bw-seg-btn{border-left}` divider at :101 belongs to the
+#   bordered `.bw-seg` variant at :97 (that group draws its own outer border and
+#   separates segments with inner lines). The dialog's `.bw-seg` is the
+#   borderless `gap:6px` variant at :214, so that divider does not belong here —
+#   but because the class is shared, the dialog buttons can still match the
+#   selector, so the divider is cancelled explicitly below.
+#
+# Visual language: no border at rest, hover = subtle fill, active = solid fill.
+# `.bw-swatch` KEEPS its border: a colour chip needs an edge to read its own
+# hue, and the empty (reset) chip has no fill at all. `.bw-icon-cell` drops its
+# per-cell border because 80+ bordered cells is visual noise; the hover fill and
+# the active ring keep it discoverable.
+SEGMENT_BUTTON_CSS_OLD = "      '.bw-seg-btn-active:hover{background:var(--dsw-alias-button-primary-hover,var(--dsw-alias-brand-primary,#5b8def));border-color:transparent}',\n"
+SEGMENT_BUTTON_CSS_NEW = (
+    "      '.bw-seg-btn-active:hover{background:var(--dsw-alias-button-primary-hover,var(--dsw-alias-brand-primary,#5b8def));border-color:transparent}',\n"
+    "      // fusion: Customize dialog only — unboxed segmented buttons.\n"
+    "      '.bw-custom-dialog .bw-seg{display:flex;gap:4px;flex-wrap:wrap;width:auto;border:none;border-radius:0;overflow:visible}',\n"
+    "      '.bw-custom-dialog .bw-seg-btn{height:26px;padding:0 10px;border:1px solid transparent;"
+    "border-radius:var(--dsw-radius-sm,6px);background:transparent;"
+    "color:var(--dsw-alias-label-secondary,#b8b8b8);font-size:12px;cursor:pointer;font-family:inherit}',\n"
+    "      // the shared adjacent-sibling divider from the bordered variant.\n"
+    "      '.bw-custom-dialog .bw-seg-btn+.bw-seg-btn{border-left:1px solid transparent}',\n"
+    "      '.bw-custom-dialog .bw-seg-btn:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.12));"
+    "color:var(--dsw-alias-label-primary,#e6e6e6)}',\n"
+    "      '.bw-custom-dialog .bw-seg-btn-active,.bw-custom-dialog .bw-seg-btn-active:hover{"
+    "background:var(--dsw-alias-brand-primary,#5b8def);border-color:transparent;"
+    "color:var(--dsw-alias-label-primary-foreground,#fff)}',\n"
+    "      // fusion: icon cells — 80+ bordered cells is noise; hover fill + active\n"
+    "      // ring carry the affordance instead.\n"
+    "      '.bw-custom-dialog .bw-icon-cell{height:30px;border:1px solid transparent;border-radius:var(--dsw-radius-sm,6px);"
+    "background:transparent;display:grid;place-items:center;color:var(--dsw-alias-label-secondary,#b8b8b8);"
+    "cursor:pointer;padding:0}',\n"
+    "      '.bw-custom-dialog .bw-icon-cell-active{border-color:transparent;"
+    "background:var(--dsw-alias-bg-layer-2,rgba(127,127,127,.16));"
+    "color:var(--dsw-alias-label-primary,#e6e6e6);"
+    "outline:2px solid var(--dsw-alias-brand-primary,#5b8def);outline-offset:-2px}',\n"
+    "      // fusion: footer — the secondary action reads as a quiet text button,\n"
+    "      // the primary keeps its solid fill. Both keep a real hover.\n"
+    "      '.bw-custom-dialog .bw-modal-actions .bw-btn{border-color:transparent;background:transparent;'+"
+    "'color:var(--dsw-alias-label-secondary,#b8b8b8)}',\n"
+    "      '.bw-custom-dialog .bw-modal-actions .bw-btn:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.12));'+"
+    "'color:var(--dsw-alias-label-primary,#e6e6e6)}',\n"
+    "      '.bw-custom-dialog .bw-modal-actions .bw-btn-primary,.bw-custom-dialog .bw-modal-actions .bw-btn-primary:hover{'+"
+    "'border-color:transparent;background:var(--dsw-alias-brand-primary,#5b8def);'+"
+    "'color:var(--dsw-alias-label-primary-foreground,#fff)}',\n"
+    "      '.bw-custom-dialog .bw-modal-actions .bw-btn-primary:hover{'+"
+    "'background:var(--dsw-alias-button-primary-hover,var(--dsw-alias-brand-primary,#5b8def))}',\n"
+)
+
 APPEARANCE_CSS_OLD = "      '.bw-dialog-input-row{display:flex;gap:6px;align-items:center}',\n"
 APPEARANCE_CSS_NEW = (
     "      '.bw-dialog-input-row{display:flex;gap:6px;align-items:center;flex-wrap:wrap}',\n"
@@ -971,6 +1038,7 @@ APPEARANCE_CSS_PATCHES = [
     (APPEARANCE_CSS_OLD, APPEARANCE_CSS_NEW, "css input row wrap + focus rings"),
     (APPEARANCE_SECTION_CSS_OLD, APPEARANCE_SECTION_CSS_NEW, "css sections + rgb disclosure"),
     (APPEARANCE_MODAL_CSS_OLD, APPEARANCE_MODAL_CSS_NEW, "css dialog width"),
+    (SEGMENT_BUTTON_CSS_OLD, SEGMENT_BUTTON_CSS_NEW, "unboxed segmented buttons"),
 ]
 
 APPEARANCE_LOCALE_PATCHES = [

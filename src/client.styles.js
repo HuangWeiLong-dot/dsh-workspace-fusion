@@ -216,6 +216,23 @@ window.__ModuleLoader__.load({
       '.bw-seg-btn:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.12))}',
       '.bw-seg-btn-active{background:var(--dsw-alias-brand-primary,#5b8def);border-color:transparent;color:var(--dsw-alias-label-primary-foreground,#fff)}',
       '.bw-seg-btn-active:hover{background:var(--dsw-alias-button-primary-hover,var(--dsw-alias-brand-primary,#5b8def));border-color:transparent}',
+      // fusion: Customize dialog only — unboxed segmented buttons.
+      '.bw-custom-dialog .bw-seg{display:flex;gap:4px;flex-wrap:wrap;width:auto;border:none;border-radius:0;overflow:visible}',
+      '.bw-custom-dialog .bw-seg-btn{height:26px;padding:0 10px;border:1px solid transparent;border-radius:var(--dsw-radius-sm,6px);background:transparent;color:var(--dsw-alias-label-secondary,#b8b8b8);font-size:12px;cursor:pointer;font-family:inherit}',
+      // the shared adjacent-sibling divider from the bordered variant.
+      '.bw-custom-dialog .bw-seg-btn+.bw-seg-btn{border-left:1px solid transparent}',
+      '.bw-custom-dialog .bw-seg-btn:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.12));color:var(--dsw-alias-label-primary,#e6e6e6)}',
+      '.bw-custom-dialog .bw-seg-btn-active,.bw-custom-dialog .bw-seg-btn-active:hover{background:var(--dsw-alias-brand-primary,#5b8def);border-color:transparent;color:var(--dsw-alias-label-primary-foreground,#fff)}',
+      // fusion: icon cells — 80+ bordered cells is noise; hover fill + active
+      // ring carry the affordance instead.
+      '.bw-custom-dialog .bw-icon-cell{height:30px;border:1px solid transparent;border-radius:var(--dsw-radius-sm,6px);background:transparent;display:grid;place-items:center;color:var(--dsw-alias-label-secondary,#b8b8b8);cursor:pointer;padding:0}',
+      '.bw-custom-dialog .bw-icon-cell-active{border-color:transparent;background:var(--dsw-alias-bg-layer-2,rgba(127,127,127,.16));color:var(--dsw-alias-label-primary,#e6e6e6);outline:2px solid var(--dsw-alias-brand-primary,#5b8def);outline-offset:-2px}',
+      // fusion: footer — the secondary action reads as a quiet text button,
+      // the primary keeps its solid fill. Both keep a real hover.
+      '.bw-custom-dialog .bw-modal-actions .bw-btn{border-color:transparent;background:transparent;'+'color:var(--dsw-alias-label-secondary,#b8b8b8)}',
+      '.bw-custom-dialog .bw-modal-actions .bw-btn:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.12));'+'color:var(--dsw-alias-label-primary,#e6e6e6)}',
+      '.bw-custom-dialog .bw-modal-actions .bw-btn-primary,.bw-custom-dialog .bw-modal-actions .bw-btn-primary:hover{'+'border-color:transparent;background:var(--dsw-alias-brand-primary,#5b8def);'+'color:var(--dsw-alias-label-primary-foreground,#fff)}',
+      '.bw-custom-dialog .bw-modal-actions .bw-btn-primary:hover{'+'background:var(--dsw-alias-button-primary-hover,var(--dsw-alias-brand-primary,#5b8def))}',
       '.bw-icon-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(30px,1fr));gap:4px}',
       '.bw-icon-cell{height:30px;border:1px solid var(--dsw-alias-border-l1,rgba(127,127,127,.25));border-radius:6px;background:transparent;display:grid;place-items:center;color:var(--dsw-alias-label-secondary,#b8b8b8);cursor:pointer;padding:0}',
       '.bw-icon-cell:hover{background:var(--dsw-alias-interactive-bg-hover,rgba(127,127,127,.12));color:var(--dsw-alias-label-primary,#e6e6e6)}',
