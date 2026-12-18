@@ -80,3 +80,27 @@
 
 ## 5. 项目本身遗留（非流程问题，另记）
 - fusion 插件：B1(chunk id)/B2(host inject)/依赖声明已修，测试 4/4 绿；真机未验证；worktree 原生节点未实现。详见 `dsh-workspace-fusion/REWORK.md`。
+
+## 6. 第二轮台账（2026-12-18 下午—晚间，chief-of-staff 协调阶段）
+
+> 本段记录 UI 迭代与流程自我升级阶段暴露的失误，逐条按「谁发现的」标注。
+
+| # | 时间 | 责任 | 错误 | 后果 | 谁发现 | 处理 |
+|---|---|---|---|---|---|---|
+| S1 | 下午 | Chief of Staff | **多轮迭代时新建 agent 而非复用旧 agent**：UI 第二轮大改新建了 `redo-customize-v2`（第一轮是 `redo-customize-ui`）；写「跨 agent 信息传递」纪律时又新建 `write-handoff-rule`（此前写同类纪律的是 `write-reuse-rule`） | 原 agent 的锚点位置、踩过的坑、关键取舍全部丢失；新 agent 从零读 96 万字符产物、重踩同样的坑 | **用户发现并两次指出** | 写入 chief-of-staff「复用 subagent」章节；随后升级为全部 36 个 role 的铁律 |
+| S2 | 上午 | Chief of Staff | **验收漏验链路终点**：只 grep 到 `onContextMenu` 已传入，没验证它真的绑到 DOM。实际 `WorkspaceRow` 的 fallback 分支不含 `onContextMenu`，鼠标右键根本没绑上 | 用户报「worktree 右键没有任何反应」，返工一轮 | **用户发现** | `menutriggerProps` fallback 分支补 `onContextMenu`；写入「验收：验链路终点」章节 |
+| S3 | 下午 | Chief of Staff | **归因错误**：把 Customize 弹窗右侧被切归因为「27 个色块 690px 容器不够宽」，实际根因是上一轮自己把 `width:min(440px)` 写在了 `.bw-modal-body` 上，而可见宽度由宿主 `contentClassName` 盒子决定 → body 比可见容器宽约 60px | 上一轮「加了 flex-wrap」的修复治标不治本，用户反馈「完全没有变化」；返工一轮 | `redo-customize-ui` 纠正 | 宽度移到 `.bw-custom-dialog` 卡片本身；body 不写 width |
+| S4 | 上午 | Chief of Staff | **表述错误**：说外观配置「永远读不到、静默降级默认外观」，实际 `prefsScopeRef` 是只写通道，渲染读的是 localStorage | 误导了优先级判断 | Code Reviewer 纠正 | 纠正描述，结论改为「外观能显示但存不进 profile」 |
+| S5 | 下午 | Chief of Staff | **只搜到字段名就下结论**：说「设置 → 子智能体 → 最大递归深度」可改 maxDepth，实际那个 UI 插件 `ui-settings-subagent` 不在用户的 web bundle 里，界面根本不存在 | 用户找不到设置项 | **用户发现** | 改为让用户自己改配置；实测 `maxDepth: 2` 已生效 |
+| S6 | 上午 | Chief of Staff | **误报备份数量**：两次说「6 个备份」，实际是 8 个（5+2+1） | 无实质后果，但数字不实 | 自查 | 纠正 |
+| S7 | 上午 | Chief of Staff | **`git add -A` 误提交 8 个临时验证脚本**（`_work/chk*.py`） | 污染仓库 | 提交后自查 | 用 `fab0e01` 清除 |
+| S8 | 下午 | Chief of Staff | **误判残留文件归属**：把 `_p.py` 说成 v2 的残留，实际是 `redo-customize-ui` 刚开工建的临时探测脚本 | 无实质后果 | 自查 | 删除临时脚本 |
+
+### 本段教训（已回写）
+1. **任务相关的 agent 必须续用**（S1）→ 已升级为 36 个 role 的「铁律：任务相关的 subagent 必须续用」。
+2. **验收必须追到链路终点**（S2）→ 已在 chief-of-staff ROLE.md「验收：验链路终点」。
+3. **归因前先读自己上一轮改了什么**（S3）→ 已在「验收」条款：验证方法本身要选对比较对象。
+4. **不要凭字段名/文案推断界面存在**（S5）→ 同属「代码存在 ≠ 功能可用」。
+
+### 模板侧遗留（待办）
+- 2026-12-18 晚间 `redo-customize-ui` 连续 3 次 429、`redo-customize-v2` 1 次 429；按钮去边框补丁已写入 `build-client.py`，但尚未接入 `APPEARANCE_CSS_PATCHES` 列表、产物未重建 → 待模型恢复后继续。
