@@ -548,9 +548,10 @@ window.__ModuleLoader__.load({
      * hides them, 'show' mixes them into their kept slots, 'only' restricts
      * the view to them.
      */
-    const sessionVisible = (summary, current, archivedSet, archivedFilter) => {
+    const sessionVisible = (summary, current, archivedSet, archivedFilter, includeBlank = false) => {
       if (!summary || summary.origin === 'subagent' || summary.origin === 'side') return false
-      if (summary.blank && summary.id !== current) return false
+      // fusion: worktree rows opt into their persisted blank sessions too.
+      if (!includeBlank && summary.blank && summary.id !== current) return false
       const archived = archivedSet && archivedSet.has(summary.id)
       if (archivedFilter === 'show') return true
       if (archivedFilter === 'only') return !!archived
@@ -2722,7 +2723,7 @@ window.__ModuleLoader__.load({
       )
     }
 
-    function WorkspaceRow({ workspace, depth, count, sessionsOpen, onToggle, onStart, onContextMenu, currentInside, menuOpen: menuOpenProp, dropHalf, dropInto, dragEvents, custStyle, iconMode, pulse, newSessionLabel, newSessionAria, hoverBody, dataRowKey, subLabel, gitIcon, iconColor, branchLabel, labels, branchCurrent, t, ot, useContextMenu, useContextMenuOpener, useContextMenuTarget, renderFactorySlot }) {
+    function WorkspaceRow({ workspace, depth, count, sessionsOpen, onToggle, onStart, onContextMenu, currentInside, menuOpen: menuOpenProp, dropHalf, dropInto, dragEvents, custStyle, iconMode, pulse, newSessionLabel, newSessionAria, hoverBody, dataRowKey, subLabel, gitIcon, iconColor, branchLabel, labels, branchCurrent, branchStyle, rowTitle, t, ot, useContextMenu, useContextMenuOpener, useContextMenuTarget, renderFactorySlot }) {
       const title = workspace.title || workspace.leaf
       const menuTarget = workspace.workspaceId !== undefined && workspace.path
         ? { kind: 'workspace', value: { workspaceId: workspace.workspaceId, path: String(workspace.path), displayTitle: String(title || '') } }
@@ -2762,7 +2763,24 @@ window.__ModuleLoader__.load({
       const iconChild = pulse
         ? E(PulseGlow, { state: pulse }, rowIconEl || (typeof ui.StateDot === 'function' ? E(ui.StateDot, { state: pulse, size: 10 }) : null))
         : rowIconEl
+      // fusion: optional workspace branch badge styling (show / color / icon).
+      // Missing settings keep the original .bw-ws-branch look.
+      const branchOptions = branchStyle && typeof branchStyle === 'object' ? branchStyle : null
+      const showBranchLabel = !!branchLabel && (!branchOptions || branchOptions.show !== false)
+      const branchColorValue = branchOptions && typeof branchOptions.color === 'string' && colorToRgb(branchOptions.color) ? branchOptions.color : ''
+      const branchIconValue = branchOptions && typeof branchOptions.icon === 'string' ? branchOptions.icon : ''
+      const branchStyleInline = branchColorValue
+        ? { color: branchColorValue, background: 'color-mix(in srgb, ' + branchColorValue + ' 18%, transparent)' }
+        : undefined
+      // fusion: at most two label chips stay in the row; the rest collapse
+      // into a +N chip so the branch title keeps most of the width.
+      const wtLabelsAll = Array.isArray(labels) ? labels.filter((label) => typeof label === 'string' && label !== '') : []
+      const wtLabelsShown = wtLabelsAll.slice(0, 2)
+      const wtLabelsHidden = wtLabelsAll.length - wtLabelsShown.length
       let row = E('div', {
+        // fusion: worktree path is now a tooltip only (was subLabel, which
+        // stole up to 45% of the row from the branch title).
+        title: rowTitle || undefined,
         // v0.36.4: workspace rows open the same empty reorder slot a group
         // row does (the official 12px insert line alone read as "没撑开").
         // The half split is judged in LOGICAL height, so the grown row
@@ -2785,9 +2803,15 @@ window.__ModuleLoader__.load({
         E('span', { className: cls('bw-row-label', '_title', pulse && custStyle && custStyle.textShadow && 'bw-pulse-text'), title: workspace.title || workspace.leaf }, workspace.leaf),
         // fusion: workspace rows show their checked-out branch (repo-info);
         // worktree rows show the current-branch marker + their labels.
-        branchLabel ? E('span', { className: 'bw-ws-branch', title: branchLabel }, branchLabel) : null,
+        showBranchLabel ? E('span', { className: 'bw-ws-branch', title: branchLabel, style: branchStyleInline },
+          branchIconValue ? E('span', { className: 'bw-branch-icon', 'aria-hidden': true }, iconOf(branchIconValue, false)) : null,
+          branchLabel,
+        ) : null,
         branchCurrent ? E('span', { className: 'bw-wt-label bw-wt-label-current', title: t('wt.current') }, t('wt.current')) : null,
-        labels && labels.length > 0 ? E('span', { className: 'bw-wt-labels' }, labels.map((label, index) => E('span', { key: label + ':' + index, className: 'bw-wt-label' }, label))) : null,
+        wtLabelsShown.length > 0 ? E('span', { className: 'bw-wt-labels' },
+          wtLabelsShown.map((label, index) => E('span', { key: label + ':' + index, className: 'bw-wt-label', title: label }, label)),
+          wtLabelsHidden > 0 ? E('span', { className: 'bw-wt-label bw-wt-label-more', title: wtLabelsAll.slice(2).join(', ') }, '+' + wtLabelsHidden) : null,
+        ) : null,
         subLabel ? E('span', {
           className: 'bw-row-sublabel', title: subLabel,
           style: { marginLeft: 8, flex: '0 1 auto', maxWidth: '45%', opacity: .62, fontSize: 11, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0 },
@@ -3920,6 +3944,9 @@ window.__ModuleLoader__.load({
       // fusion: worktree labels. undefined = automatic by branch prefix;
       // an array (including []) = a manual choice (empty = cleared).
       const [labelsDraft, setLabelsDraft] = React.useState(undefined)
+      // fusion: workspace branch badge customization. null = no `branch`
+      // field in the entry (use the default badge); object = manual settings.
+      const [branchDraft, setBranchDraft] = React.useState(null)
       // The seed reads the CURRENT initial through a ref, and the effect keys
       // on the edited row (seedKey) instead of the initial object: the owner
       // rebuilds that object on every render, and a running Session re-renders
@@ -3939,6 +3966,9 @@ window.__ModuleLoader__.load({
         setLabelsDraft(kind === 'worktree' && seed && Array.isArray(seed.labels)
           ? seed.labels.filter((label) => typeof label === 'string' && label !== '')
           : undefined)
+        setBranchDraft(kind === 'workspace' && seed && seed.branch && typeof seed.branch === 'object'
+          ? { show: seed.branch.show !== false, color: typeof seed.branch.color === 'string' ? seed.branch.color : '', icon: typeof seed.branch.icon === 'string' ? seed.branch.icon : '' }
+          : null)
       }, [open, seedKey])
       if (!open) return null
       // Worktree labels: the automatic branch-prefix result is the default
@@ -3949,6 +3979,9 @@ window.__ModuleLoader__.load({
         const baseLabels = prev === undefined ? (autoLabel ? [autoLabel] : []) : prev
         return baseLabels.includes(label) ? baseLabels.filter((entry) => entry !== label) : baseLabels.concat([label])
       })
+      const branchDraftShown = branchDraft === null || branchDraft.show !== false
+      const branchDraftColor = branchDraft && typeof branchDraft.color === 'string' ? branchDraft.color : ''
+      const branchDraftIcon = branchDraft && typeof branchDraft.icon === 'string' ? branchDraft.icon : ''
       const unchanged = APPEARANCE_FIELDS.every((field) => draft[field] === fallback[field])
         && (!allowIcon || (draft.icon || defaultIcon) === defaultIcon)
       const commit = () => {
@@ -3964,10 +3997,12 @@ window.__ModuleLoader__.load({
           // fusion: labels only belong to worktree entries, and only a
           // manual array is written (auto stays absent).
           ...(kind === 'worktree' && labelsDraft !== undefined ? { labels: labelsDraft } : {}),
+          // fusion: workspace branch badge configuration rides the same entry.
+          ...(kind === 'workspace' && branchDraft !== null ? { branch: branchDraft } : {}),
         }
         // A manual label choice is a real customization even when every
         // appearance field is back at its default value.
-        onChange(unchanged && (kind !== 'worktree' || labelsDraft === undefined) ? null : entry)
+        onChange(unchanged && (kind !== 'worktree' || labelsDraft === undefined) && (kind !== 'workspace' || branchDraft === null) ? null : entry)
         onClose()
       }
       return E(ui.Modal, {
@@ -4014,6 +4049,79 @@ window.__ModuleLoader__.load({
                   }, label)),
                 ),
                 E('div', { className: 'bw-hint' }, t('custom.label.hint')),
+              ),
+            )
+            : null,
+          kind === 'workspace'
+            ? E('div', { className: 'bw-section', style: { marginTop: '16px', paddingTop: '14px', borderTop: '1px solid var(--dsw-alias-border-l2,rgba(127,127,127,.3))' } },
+              E('div', { className: 'bw-section-title' }, t('custom.section.branch')),
+              E('div', { className: 'bw-section-body' },
+                E('div', { className: 'bw-field' },
+                  t('custom.branch.show'),
+                  E('div', { className: 'bw-seg' },
+                    E('button', {
+                      type: 'button',
+                      className: cls('bw-seg-btn', branchDraftShown && 'bw-seg-btn-active'),
+                      onClick: () => setBranchDraft((prev) => ({ ...(prev || {}), show: true })),
+                    }, t('settings.on')),
+                    E('button', {
+                      type: 'button',
+                      className: cls('bw-seg-btn', !branchDraftShown && 'bw-seg-btn-active'),
+                      onClick: () => setBranchDraft((prev) => ({ ...(prev || {}), show: false })),
+                    }, t('settings.off')),
+                  ),
+                ),
+                E('div', { className: 'bw-field' },
+                  t('custom.branch.color'),
+                  E('div', { className: 'bw-dialog-input-row' },
+                    SWATCHES.map((swatch) => E('button', {
+                      key: swatch || 'none',
+                      type: 'button',
+                      className: cls('bw-swatch', branchDraftColor === swatch && 'bw-swatch-active'),
+                      style: swatch === '' ? undefined : { background: swatch },
+                      'aria-label': swatch === '' ? t('custom.reset') : swatch,
+                      onClick: () => setBranchDraft((prev) => ({ ...(prev || {}), color: swatch })),
+                    })),
+                    E('input', {
+                      type: 'color',
+                      className: 'bw-color-input',
+                      value: colorToRgb(branchDraftColor) ? branchDraftColor : '#5b8def',
+                      onChange: (e) => setBranchDraft((prev) => ({ ...(prev || {}), color: e.target.value })),
+                    }),
+                  ),
+                ),
+                E('div', { className: 'bw-field' },
+                  t('custom.branch.icon'),
+                  E('details', { className: 'bw-rgb-details' },
+                    E('summary', { className: 'bw-rgb-summary' }, t('custom.branch.iconPick')),
+                    E('div', { className: 'bw-icon-grid' },
+                      E('button', {
+                        type: 'button',
+                        className: cls('bw-icon-cell', !branchDraftIcon && 'bw-icon-cell-active'),
+                        title: t('custom.none'),
+                        'aria-label': t('custom.none'),
+                        onClick: () => setBranchDraft((prev) => ({ ...(prev || {}), icon: '' })),
+                      }, E('span', { className: 'bw-icon-none' })),
+                      ICON_PICKER_CHOICES.filter((mode) => mode !== 'solid' && mode !== 'outline' && mode !== 'none').map((mode) => E('button', {
+                        key: mode,
+                        type: 'button',
+                        className: cls('bw-icon-cell', branchDraftIcon === mode && 'bw-icon-cell-active'),
+                        title: mode,
+                        'aria-label': mode,
+                        onClick: () => setBranchDraft((prev) => ({ ...(prev || {}), icon: mode })),
+                      }, iconOf(mode, false))),
+                      EMOJI_CHOICES.map((emoji) => E('button', {
+                        key: 'emoji:' + emoji,
+                        type: 'button',
+                        className: cls('bw-icon-cell', 'bw-emoji-cell', branchDraftIcon === ICON_EMOJI_PREFIX + emoji && 'bw-icon-cell-active'),
+                        title: emoji,
+                        'aria-label': emoji,
+                        onClick: () => setBranchDraft((prev) => ({ ...(prev || {}), icon: ICON_EMOJI_PREFIX + emoji })),
+                      }, E('span', { className: 'bw-icon-emoji', 'aria-hidden': true }, emoji))),
+                    ),
+                  ),
+                ),
+                E('div', { className: 'bw-hint' }, t('custom.branch.hint')),
               ),
             )
             : null,
@@ -4695,7 +4803,7 @@ window.__ModuleLoader__.load({
         officialT,
         presetFaceOf,
         worktreeFace,
-        remote,
+        remoteFaceOf,
         contextMenuFaceOf, setMenuBridge,
         t,
       } = props
@@ -5424,12 +5532,12 @@ window.__ModuleLoader__.load({
         return Array.isArray(list) ? list : []
       }
 
-      const sessionsOf = (workspace) => {
+      const sessionsOf = (workspace, includeBlank = false) => {
         const rows = []
         const filter = effectiveArchivedFilterOf(workspace)
         for (const id of workspace.sessionIds || []) {
           const summary = list && list.byId ? list.byId[id] : undefined
-          if (!sessionVisible(summary, currentId, archivedSet, filter)) continue
+          if (!sessionVisible(summary, currentId, archivedSet, filter, includeBlank)) continue
           const st = statusOf(id)
           rows.push({
             id,
@@ -7185,26 +7293,39 @@ window.__ModuleLoader__.load({
       // session-create entry with an explicit `cwd`. It must NOT register the
       // path as a workspace: the worktree row stays virtual, never a workspace.
       const startWorktreeSession = (wt) => {
+        const errorDetail = (value) => {
+          if (!value) return ''
+          if (typeof value === 'string') return value
+          if (typeof value.message === 'string' && value.message !== '') return value.message
+          if (value.error && typeof value.error === 'string') return value.error
+          if (value.error && typeof value.error.message === 'string') return value.error.message
+          if (value.error && typeof value.error.code === 'string') return value.error.code
+          return ''
+        }
+        const fail = (value) => {
+          console.warn('[dsh-workspace-fusion] worktree new session failed', value)
+          // Visible feedback: the browser already owns an error modal.
+          setErrorText(t('wt.session.createFailed', { detail: errorDetail(value) || 'unknown error' }))
+        }
+        // browserInjected is evaluated once and cached by the slot renderer,
+        // so read the remote service LIVE through the getter (late arrival).
+        let remote = null
+        try { remote = typeof remoteFaceOf === 'function' ? remoteFaceOf() : null } catch (error) { remote = null }
         if (!remote || !remote.session || typeof remote.session.create !== 'function') {
-          console.warn('[dsh-workspace-fusion] worktree new session unavailable: remote.session.create missing')
+          fail('remote.session.create unavailable')
           return
         }
         Promise.resolve()
           .then(() => remote.session.create({ cwd: wt.path }))
           .then((result) => {
-            if (!result || result.ok !== true) {
-              console.warn('[dsh-workspace-fusion] worktree new session failed', result)
-              return
-            }
+            if (!result || result.ok !== true) { fail(result); return }
             const sessionId = result.value && result.value.sessionId
-            if (sessionId === undefined || sessionId === null) {
-              console.warn('[dsh-workspace-fusion] worktree new session returned no sessionId', result)
-              return
-            }
+            if (sessionId === undefined || sessionId === null) { fail('missing sessionId'); return }
             // `open` is the injected uiWorkspace.openSession wrapper.
             if (typeof open === 'function') open(sessionId)
+            else fail('openSession unavailable')
           })
-          .catch((error) => console.warn('[dsh-workspace-fusion] worktree new session failed', error))
+          .catch((error) => fail(error))
       }
       // One unified default colour for EVERY worktree row, so a worktree never
       // reads as a plain workspace. It is applied ONLY when the user has not
@@ -7283,8 +7404,9 @@ window.__ModuleLoader__.load({
           if (!byId) return out
           const wanted = fusionWtNorm(path)
           for (const id of Object.keys(byId)) {
-            const row = byId[id]
-            if (row && fusionWtNorm(row.cwd) === wanted) out.push(id)
+            // Match the same working directory the session list shows: the
+            // live projection first, then the cached projection, then cwd.
+            if (fusionWtNorm(sessionDirectoryOf(list, id)) === wanted) out.push(id)
           }
           return out
         }
@@ -7329,7 +7451,7 @@ window.__ModuleLoader__.load({
             currentInside: false,
             onToggle: () => setWorktreeDetailKey(expanded ? null : key),
             onStart: () => startWorktreeSession(wt),
-            subLabel: wt.path,
+            rowTitle: wt.path,
             custStyle: wtCustStyle,
             iconColor: rowIconColorOf(key),
             iconMode: (wtEntry || {}).icon || 'solid',
@@ -7361,7 +7483,9 @@ window.__ModuleLoader__.load({
             // detail + Enter/refresh buttons are gone; refresh stays on the 30s
             // poll). sessionsOf reuses the official title/status/visibility
             // projection; no drag/reorder scope is passed for virtual rows.
-            for (const session of sessionsOf(virtual)) {
+            // includeBlank=true: a worktree can hold persisted blank sessions
+            // (the failed New Session placeholders above were exactly that).
+            for (const session of sessionsOf(virtual, true)) {
               rows.push(renderSessionRow(session, depth + 1, undefined))
             }
           }
@@ -7416,6 +7540,8 @@ window.__ModuleLoader__.load({
           iconMode: (styleEntry('workspace:' + workspace.workspaceId) || {}).icon || 'solid',
           // fusion: the project row's current git branch (empty for non-git).
           branchLabel: fusionWtBranchOf(worktreeSnapshot, workspace.path),
+          // fusion: optional branch-badge settings stored on the workspace entry.
+          branchStyle: (styleEntry('workspace:' + workspace.workspaceId) || {}).branch,
           // Shipped sidebar parity: the row's new-session affordance names the
           // current binding (Tooltip shortcutKeys upstream, native title here).
           newSessionLabel: shortcutLabel(t('session.new'), 'session.new'),
@@ -7558,12 +7684,10 @@ window.__ModuleLoader__.load({
         // there, not in Ungrouped. Flat/search views draw no worktree rows,
         // so there they stay here and remain reachable.
         const wtPaths = fusionDisplayedWorktreePaths()
-        // Mirror sessionIdsByPath's row.cwd test, so a session is never
-        // hidden here unless the worktree row actually lists it.
-        const visible = filterSessionsByAge(ungrouped, sessionAgeDays, currentId, searching).filter((row) => {
-          const summary = list && list.byId ? list.byId[row.id] : null
-          return !wtPaths.has(fusionWtNorm(summary && summary.cwd))
-        })
+        // row.cwd is sessionDirectoryOf(list, id) here, the same value
+        // sessionIdsByPath now matches against, so hiding and listing
+        // always agree (and no session falls between the two).
+        const visible = filterSessionsByAge(ungrouped, sessionAgeDays, currentId, searching).filter((row) => !wtPaths.has(fusionWtNorm(row.cwd)))
         if (visible.length > 0) {
           // Issue #6: the Ungrouped bucket folds like every other group row
           // (chevron + live count); search keeps it expanded.
@@ -8593,6 +8717,7 @@ window.__ModuleLoader__.load({
               ...appearanceOf(customize.entryKey),
               icon: (styleEntry(customize.entryKey) || {}).icon || (customize.kind === 'session' ? 'none' : 'solid'),
               labels: (styleEntry(customize.entryKey) || {}).labels,
+              branch: (styleEntry(customize.entryKey) || {}).branch,
               autoLabel: customize.kind === 'worktree'
                 ? fusionWtAutoLabel(((worktreeSnapshot && Array.isArray(worktreeSnapshot.items) ? worktreeSnapshot.items : []).find((wt) => 'worktree:' + wt.key === customize.entryKey) || {}).branch)
                 : '',
@@ -9248,6 +9373,28 @@ window.__ModuleLoader__.load({
         getSnapshot: () => (remote && remote.$host) || {},
         subscribe: (listener) => (typeof ctx.on === 'function' ? ctx.on('connection/reset', listener) : () => {}),
       }
+      // fusion: read the remote service LIVE. browserInjected is evaluated
+      // once and cached by the slot renderer, so a value captured there can
+      // be the undefined/partial state from apply-time (remote late arrival).
+      const fusionRemoteOf = () => {
+        try {
+          if (typeof ctx.get === 'function') {
+            const byGet = ctx.get('remote')
+            if (byGet) {
+              if (byGet.session && typeof byGet.session.create === 'function') return byGet
+              try {
+                const sessionNamespace = ctx.get('remote.session')
+                if (sessionNamespace && typeof sessionNamespace.create === 'function') return { session: sessionNamespace }
+              } catch (error) { /* session namespace not active yet */ }
+            }
+          }
+        } catch (error) { /* remote service not active yet */ }
+        try {
+          const byProperty = ctx.remote
+          if (byProperty && byProperty.session && typeof byProperty.session.create === 'function') return byProperty
+        } catch (error) { /* remote is not on this fiber's path yet */ }
+        return null
+      }
       const browserInjected = () => ({
         // Official 'workspace' dictionary translate (menu copy follows upstream);
         // null when the bind failed — the menu then uses the aligned bw copy.
@@ -9311,8 +9458,9 @@ window.__ModuleLoader__.load({
         startSession: (workspaceId) => { uiWorkspace.startSession(workspaceId) },
         open: (sessionId) => { uiWorkspace.openSession(sessionId) },
         // fusion: worktree new-session uses remote.session.create({cwd});
-        // expose the service so the row can call the official entry.
-        remote,
+        // a live getter (the slot renderer caches the inject result, and
+        // remote may arrive/activate after apply() captured it).
+        remoteFaceOf: () => fusionRemoteOf(),
         searchSessions,
         searchResultLimit: sessions.searchResultLimit !== undefined ? sessions.searchResultLimit : 20,
         renameSession,
