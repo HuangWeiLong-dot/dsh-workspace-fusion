@@ -1,7 +1,7 @@
 {
   "name": "dsh-workspace-fusion",
   "version": "0.1.0",
-  "description": "DSH workspace fusion: better-workspace sidebar tree (groups, styling, pulse, hero picker, settings card) + coding-workspace right-pane workbench (explorer / Git Changes & Logs / Diff / Edit) and git worktree nodes.",
+  "description": "DeepSeek Harness workspace fusion: highly customisable sidebar tree + coding workbench (Explorer / Git / Diff / Edit) + git worktree & branch management with GitHub-style labels.",
   "type": "module",
   "main": "src/index.js",
   "exports": {
@@ -42,9 +42,13 @@
   "keywords": [
     "dsh",
     "deepseek-harness",
+    "deepseek",
     "workspace",
     "worktree",
-    "fusion"
+    "sidebar",
+    "customization",
+    "plugin",
+    "labels"
   ],
   "peerDependencies": {
     "@deepseek-ai/cordis": "^4.0.1",
@@ -54,7 +58,14 @@
     "zod": "^4.4.3"
   },
   "dependencies": {
-    "@deepseek-ai/dsh-home-paths": "0.2.2-rc.1",
-    "@deepseek-ai/dsh-session-query": "0.2.2-rc.1"
+    "@deepseek-ai/dsh-home-paths": "0.2.2-rc.1"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/HuangWeiLong-dot/dsh-workspace-fusion.git"
+  },
+  "homepage": "https://github.com/HuangWeiLong-dot/dsh-workspace-fusion#readme",
+  "bugs": {
+    "url": "https://github.com/HuangWeiLong-dot/dsh-workspace-fusion/issues"
   }
 }
