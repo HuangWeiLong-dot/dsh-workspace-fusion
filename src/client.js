@@ -7515,21 +7515,31 @@ window.__ModuleLoader__.load({
         }
         return out
       }
+      let fusionSessionIdsByCwdCache = null
+      // fusion: build ONE cwd -> session ids map per render, instead of scanning
+      // list.byId once for every worktree row (was O(worktrees * sessions)).
+      const fusionSessionIdsByCwd = () => {
+        if (fusionSessionIdsByCwdCache) return fusionSessionIdsByCwdCache
+        const map = new Map()
+        const byId = list && list.byId ? list.byId : null
+        if (byId) {
+          for (const id of Object.keys(byId)) {
+            // Match the working directory the session list shows: the live
+            // projection first, then the cached projection, then cwd.
+            const key = fusionWtNorm(sessionDirectoryOf(list, id))
+            if (!key) continue
+            const bucket = map.get(key)
+            if (bucket) bucket.push(id)
+            else map.set(key, [id])
+          }
+        }
+        fusionSessionIdsByCwdCache = map
+        return map
+      }
       const renderWorktreeRowsFor = (workspace, depth) => {
         const owned = fusionWorktreesByWorkspace().get(String(workspace.workspaceId))
         if (!owned || owned.length === 0) return []
-        const sessionIdsByPath = (path) => {
-          const out = []
-          const byId = list && list.byId ? list.byId : null
-          if (!byId) return out
-          const wanted = fusionWtNorm(path)
-          for (const id of Object.keys(byId)) {
-            // Match the same working directory the session list shows: the
-            // live projection first, then the cached projection, then cwd.
-            if (fusionWtNorm(sessionDirectoryOf(list, id)) === wanted) out.push(id)
-          }
-          return out
-        }
+        const sessionIdsByPath = (path) => fusionSessionIdsByCwd().get(fusionWtNorm(path)) || []
         const workspaceBranch = fusionWtBranchOf(worktreeSnapshot, workspace.path)
         const rows = []
         for (const wt of owned) {
@@ -8990,6 +9000,11 @@ window.__ModuleLoader__.load({
       let snapshot = FUSION_EMPTY_WT
       const listeners = new Set()
       let inFlight = false
+      // fusion: remember which root response covered each worktree/main path.
+      // Later refreshes use it to group sibling roots of one repository under a
+      // single git-worktrees request. (The first discovery has no map yet and
+      // asks each unknown root once; it learns the grouping from the replies.)
+      const coveredByRoot = new Map()
       const getSnapshot = () => snapshot
       const subscribe = (listener) => {
         listeners.add(listener)
@@ -9022,37 +9037,91 @@ window.__ModuleLoader__.load({
         }
         return out
       }
+      const fetchJson = async (url, payload) => {
+        const response = await fetch(url, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify(payload),
+        })
+        return response.json()
+      }
       const refresh = async () => {
         if (inFlight || typeof fetch !== 'function') return
         inFlight = true
-        snapshot = { ...snapshot, loading: true }
-        emit()
+        // Silent poll optimisation: the loading phase is a first-load UI state
+        // only. A scheduled refresh never toggles it (and never emits on its
+        // own); unchanged results below keep the previous snapshot reference.
+        const initialLoad = snapshot.items.length === 0 && !snapshot.at
+        if (initialLoad) {
+          snapshot = { ...snapshot, loading: true }
+          emit()
+        }
+        let nextItems = snapshot.items
+        let nextRoots = snapshot.roots
+        let nextBranches = snapshot.branches || {}
+        let nextError = snapshot.error
         try {
           const roots = rootsOf()
-          const found = new Map()
-          let error = null
-          for (const dir of roots) {
+          nextRoots = roots
+          const rootKeys = roots.map((dir) => fusionWtNorm(dir))
+          const rootKeySet = new Set(rootKeys)
+          const rootGroups = new Map()
+          for (let i = 0; i < roots.length; i += 1) {
+            const key = rootKeys[i]
+            const rep = coveredByRoot.get(key)
+            const groupKey = rep && rootKeySet.has(rep) ? rep : key
+            if (!rootGroups.has(groupKey)) rootGroups.set(groupKey, { root: roots[i], roots: [] })
+            rootGroups.get(groupKey).roots.push(roots[i])
+          }
+          const groups = [...rootGroups.values()]
+          // All git-worktrees requests for this round run in parallel. Each task
+          // returns its own results/error so one failed/non-git root cannot
+          // affect the others. Results are merged in group order afterwards.
+          const results = await Promise.all(groups.map(async (group, index) => {
+            const out = { items: [], branches: {}, branchResolved: [], error: null, index }
             try {
-              const response = await fetch('/dsh-coding-workspace/git-worktrees', {
-                method: 'POST',
-                headers: { 'content-type': 'application/json' },
-                body: JSON.stringify({ dir }),
-              })
-              const body = await response.json()
+              const body = await fetchJson('/dsh-coding-workspace/git-worktrees', { dir: group.root })
               if (!body || body.ok !== true || !Array.isArray(body.worktrees)) {
-                if (body && body.message) error = String(body.message)
-                continue
+                if (body && body.message) out.error = String(body.message)
+                return out
               }
+              const entries = body.worktrees
               // A linked worktree's own toplevel is NOT the shared repository
               // root. The first porcelain entry (isMain) is the main worktree;
-              // use ITS path as repoRoot for all entries, so every worktree is
-              // attributed to the same owning project regardless of which
-              // registered workspace (main repo or another worktree) triggered
-              // this request.
-              const mainEntry = body.worktrees.find((w) => w && w.isMain === true)
-              const repoRoot = String((mainEntry && mainEntry.path) || body.root || dir)
+              // use ITS path as repoRoot for all entries.
+              const mainEntry = entries.find((w) => w && w.isMain === true)
+              const repoRoot = String((mainEntry && mainEntry.path) || body.root || group.root)
               const repoRootKey = fusionWtNorm(repoRoot)
-              for (const wt of body.worktrees) {
+              const fetchKey = fusionWtNorm(group.root)
+              for (const wt of entries) {
+                if (!wt || typeof wt.path !== 'string' || wt.path === '') continue
+                coveredByRoot.set(fusionWtNorm(wt.path), fetchKey)
+              }
+              if (repoRootKey) coveredByRoot.set(repoRootKey, fetchKey)
+              for (const dir of group.roots) coveredByRoot.set(fusionWtNorm(dir), fetchKey)
+              // The git-worktrees response already carries each worktree's
+              // branch. Derive the branch of every root this response covers
+              // (exact worktree path, or an in-repo directory prefix) and only
+              // fall back to repo-info for roots that cannot be resolved.
+              for (const dir of group.roots) {
+                const dirKey = fusionWtNorm(dir)
+                let best = null
+                let bestLength = -1
+                for (const wt of entries) {
+                  if (!wt || typeof wt.path !== 'string') continue
+                  const wtKey = fusionWtNorm(wt.path)
+                  if (!wtKey) continue
+                  if (dirKey === wtKey || dirKey.startsWith(wtKey + '/')) {
+                    if (wtKey.length > bestLength) { best = wt; bestLength = wtKey.length }
+                  }
+                }
+                if (best) {
+                  out.branchResolved.push(dirKey)
+                  const branch = typeof best.branch === 'string' ? best.branch : ''
+                  if (branch !== '') out.branches[dirKey] = branch
+                }
+              }
+              for (const wt of entries) {
                 if (!wt || wt.bare === true) continue
                 // The FIRST porcelain entry is the repository's own main
                 // worktree (the repo root itself), not a side worktree. The
@@ -9061,8 +9130,8 @@ window.__ModuleLoader__.load({
                 if (wt.isMain === true) continue
                 if (repoRootKey && fusionWtNorm(wt.path) === repoRootKey) continue
                 const key = fusionWtNorm(wt.path)
-                if (!key || found.has(key)) continue
-                found.set(key, {
+                if (!key) continue
+                out.items.push({
                   key,
                   path: String(wt.path || ''),
                   branch: String(wt.branch || ''),
@@ -9073,34 +9142,55 @@ window.__ModuleLoader__.load({
                 })
               }
             } catch (requestError) {
-              error = error || (requestError && requestError.message ? requestError.message : String(requestError))
+              out.error = requestError && requestError.message ? requestError.message : String(requestError)
+            }
+            return out
+          }))
+          const found = new Map()
+          const branches = {}
+          const branchResolved = new Set()
+          let error = null
+          for (const result of results) {
+            if (result.error && !error) error = result.error
+            for (const key of result.branchResolved) branchResolved.add(key)
+            for (const [key, value] of Object.entries(result.branches)) branches[key] = value
+            for (const wt of result.items) if (!found.has(wt.key)) found.set(wt.key, wt)
+          }
+          // repo-info is now only a fallback for roots whose branch could not
+          // be derived from a git-worktrees entry (non-git / failed / no match).
+          const fallbackRoots = roots.filter((dir) => !branchResolved.has(fusionWtNorm(dir)))
+          if (fallbackRoots.length > 0) {
+            const fallbackResults = await Promise.allSettled(fallbackRoots.map(async (dir) => {
+              const info = await fetchJson('/dsh-coding-workspace/repo-info', { repoPath: dir })
+              if (info && info.ok === true && typeof info.currentBranch === 'string' && info.currentBranch !== '') {
+                return [fusionWtNorm(dir), info.currentBranch]
+              }
+              return null
+            }))
+            for (const result of fallbackResults) {
+              if (result.status === 'fulfilled' && result.value) branches[result.value[0]] = result.value[1]
             }
           }
-          // fusion: per-workspace current branch, from the same coding host
-          // repo-info route the workspace picker uses. A non-git workspace (or
-          // a failed request) simply has no entry here and shows no branch.
-          const branches = {}
-          for (const dir of roots) {
-            try {
-              const response = await fetch('/dsh-coding-workspace/repo-info', {
-                method: 'POST',
-                headers: { 'content-type': 'application/json' },
-                body: JSON.stringify({ repoPath: dir }),
-              })
-              const info = await response.json()
-              if (info && info.ok === true && typeof info.currentBranch === 'string' && info.currentBranch !== '') {
-                branches[fusionWtNorm(dir)] = info.currentBranch
-              }
-            } catch (branchError) { /* branch display is optional; keep the worktree list */ }
-          }
-          snapshot = { loading: false, items: [...found.values()], roots, error, branches, at: Date.now() }
+          nextItems = [...found.values()]
+          nextBranches = branches
+          nextError = error
         } catch (error) {
-          snapshot = {
-            loading: false, items: snapshot.items, roots: snapshot.roots, branches: snapshot.branches || {},
-            error: String(error && error.message ? error.message : error), at: Date.now(),
-          }
-        } finally {
-          inFlight = false
+          nextItems = snapshot.items
+          nextRoots = snapshot.roots
+          nextBranches = snapshot.branches || {}
+          nextError = String(error && error.message ? error.message : error)
+        }
+        inFlight = false
+        // No material change -> keep the EXACT previous snapshot object and do
+        // not emit. An idle 60s poll therefore causes zero tree re-renders.
+        const same = !initialLoad
+          && snapshot.loading !== true
+          && nextError === snapshot.error
+          && JSON.stringify(nextItems) === JSON.stringify(snapshot.items)
+          && JSON.stringify(nextBranches) === JSON.stringify(snapshot.branches || {})
+          && JSON.stringify(nextRoots) === JSON.stringify(snapshot.roots || [])
+        if (!same) {
+          snapshot = { loading: false, items: nextItems, roots: nextRoots, branches: nextBranches, error: nextError, at: Date.now() }
           emit()
         }
       }
@@ -9208,15 +9298,27 @@ window.__ModuleLoader__.load({
       // the handle before any flow can open.
       pickerState.api = uiWorkspace
 
-      // fusion: start the native worktree inventory once, then poll every 30s.
+      // fusion: start the native worktree inventory once, then poll every 60s.
       // The timer is unref'd in Node so the registration test never hangs;
       // browsers simply ignore unref(). Both steps are guarded: a host without
       // fetch (or a failing route) only leaves the worktree group empty.
       try {
         fusionWorktreeFace = makeFusionWorktreeFace(workspaces)
         void fusionWorktreeFace.refresh()
-        const wtTimer = setInterval(() => { void fusionWorktreeFace.refresh() }, 30000)
+        // Hidden pages skip the scheduled poll; becoming visible triggers one
+        // catch-up refresh. Manual refreshes (items change, createWorkspace)
+        // keep working regardless of visibility.
+        const pollWorktreeFace = () => {
+          if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+          void fusionWorktreeFace.refresh()
+        }
+        const wtTimer = setInterval(pollWorktreeFace, 60000)
         if (wtTimer && typeof wtTimer.unref === 'function') wtTimer.unref()
+        if (typeof document !== 'undefined' && typeof document.addEventListener === 'function') {
+          document.addEventListener('visibilitychange', () => {
+            if (document.visibilityState !== 'hidden') void fusionWorktreeFace.refresh()
+          })
+        }
       } catch (error) {
         console.warn('[dsh-workspace-fusion] worktree inventory failed to start', error)
         fusionWorktreeFace = null
