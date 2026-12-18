@@ -3633,6 +3633,10 @@ window.__ModuleLoader__.load({
       }, [color, stroke])
       const previewStroke = strokeStyleOf(appearance)
       return E('div', { className: 'bw-appearance' },
+        // fusion: section 1/3 — every control that paints the row LABEL.
+        E('div', { className: 'bw-section' },
+          E('div', { className: 'bw-section-title' }, t('custom.section.text')),
+          E('div', { className: 'bw-section-body' },
         E('div', { className: 'bw-field' },
           t('custom.color'),
           E('div', { className: 'bw-dialog-input-row' },
@@ -3651,6 +3655,10 @@ window.__ModuleLoader__.load({
               onChange: (e) => patch({ color: e.target.value }),
             }),
           ),
+          // fusion: RGB channels are a rarely-used precision path; they move
+          // behind a disclosure so the swatch row stays the primary affordance.
+          E('details', { className: 'bw-rgb-details' },
+            E('summary', { className: 'bw-rgb-summary' }, t('custom.rgb')),
           E('div', { className: 'bw-rgb-row' },
             ['R', 'G', 'B'].map((label, index) => E('label', { key: label, className: 'bw-rgb-label' },
               label,
@@ -3664,6 +3672,7 @@ window.__ModuleLoader__.load({
                 onChange: (e) => setChannel(index, e.target.value),
               }),
             )),
+          ),
           ),
         ),
         E('div', { className: 'bw-field' },
@@ -3747,6 +3756,13 @@ window.__ModuleLoader__.load({
           ),
           E('div', { className: 'bw-hint' }, t('custom.stroke.hint')),
         ),
+          ),
+        ),
+        // fusion: section 2/3 — the row glyph: its colour (every row kind) and
+        // its shape (folder / workspace rows only, via allowIcon).
+        E('div', { className: 'bw-section' },
+          E('div', { className: 'bw-section-title' }, t('custom.section.icon')),
+          E('div', { className: 'bw-section-body' },
         // fusion: the icon COLOUR is offered for every row kind — it is a
         // different switch from the icon SELECTION grid (`allowIcon`), which
         // only exists where a row actually renders a glyph.
@@ -3838,6 +3854,13 @@ window.__ModuleLoader__.load({
               }, mode === 'none' ? E('span', { className: 'bw-icon-none' }) : iconOf(mode, false))),
             ),
         ) : null,
+          ),
+        ),
+        // fusion: section 3/3 — live preview, kept last so it reads as the
+        // result of everything above it.
+        E('div', { className: 'bw-section' },
+          E('div', { className: 'bw-section-title' }, t('custom.section.preview')),
+          E('div', { className: 'bw-section-body' },
         E('div', { className: 'bw-field' },
           t('custom.preview'),
           E('div', {
@@ -3854,6 +3877,8 @@ window.__ModuleLoader__.load({
             // visible for every row kind; no inline colour when unset.
             E('span', { className: 'bw-preview-icon', style: iconColor ? { color: iconColor } : undefined }, iconOf(iconMode, true)),
             E('span', { className: 'bw-preview-label' }, t('custom.preview.sample')),
+          ),
+        ),
           ),
         ),
       )

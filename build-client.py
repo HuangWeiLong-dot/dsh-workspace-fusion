@@ -734,6 +734,241 @@ def apply_icon_locale_patch(text: str) -> str:
     return out
 
 
+# ---------------------------------------------------------------------------
+# 8. Customize dialog redesign: information architecture + visual hierarchy.
+#
+# The upstream AppearanceControls renders 11 controls as one flat column of
+# 10px-spaced fields: no grouping, no heading level, three full swatch rows for
+# the three colour controls, a 26-swatch icon-colour row that overflows the
+# dialog's right edge (.bw-dialog-input-row had no flex-wrap), and three RGB
+# number inputs occupying a full row although they are almost never used.
+#
+# This patch does NOT touch the data model, the patch() field names, the
+# readAppearance/mergeAppearance logic or any default value. It only wraps the
+# EXISTING control expressions into three labelled sections (Text / Icon /
+# Preview) and adds CSS that gives the sections a rhythm, fixes the overflow,
+# demotes the RGB row into a disclosure, and restores focus-visible rings.
+#
+# The three colour controls stay INDEPENDENT (no shared picker + target
+# switch): every one of them writes a different appearance field, and a shared
+# picker would need extra per-target draft state that could silently desync the
+# committed values. They are instead differentiated visually by section.
+# ---------------------------------------------------------------------------
+
+APPEARANCE_HEAD_OLD = (
+    "      return E('div', { className: 'bw-appearance' },\n"
+    "        E('div', { className: 'bw-field' },\n"
+    "          t('custom.color'),\n"
+)
+APPEARANCE_HEAD_NEW = (
+    "      return E('div', { className: 'bw-appearance' },\n"
+    "        // fusion: section 1/3 — every control that paints the row LABEL.\n"
+    "        E('div', { className: 'bw-section' },\n"
+    "          E('div', { className: 'bw-section-title' }, t('custom.section.text')),\n"
+    "          E('div', { className: 'bw-section-body' },\n"
+    "        E('div', { className: 'bw-field' },\n"
+    "          t('custom.color'),\n"
+)
+
+APPEARANCE_RGB_OLD = (
+    "          E('div', { className: 'bw-rgb-row' },\n"
+)
+APPEARANCE_RGB_NEW = (
+    "          // fusion: RGB channels are a rarely-used precision path; they move\n"
+    "          // behind a disclosure so the swatch row stays the primary affordance.\n"
+    "          E('details', { className: 'bw-rgb-details' },\n"
+    "            E('summary', { className: 'bw-rgb-summary' }, t('custom.rgb')),\n"
+    "          E('div', { className: 'bw-rgb-row' },\n"
+)
+
+# The RGB row closes its own </div>, then the colour field's </div>. Close the
+# disclosure first so the tree stays balanced.
+APPEARANCE_RGB_CLOSE_OLD = (
+    "                onChange: (e) => setChannel(index, e.target.value),\n"
+    "              }),\n"
+    "            )),\n"
+    "          ),\n"
+    "        ),\n"
+    "        E('div', { className: 'bw-field' },\n"
+    "          t('custom.glow'),\n"
+)
+APPEARANCE_RGB_CLOSE_NEW = (
+    "                onChange: (e) => setChannel(index, e.target.value),\n"
+    "              }),\n"
+    "            )),\n"
+    "          ),\n"
+    "          ),\n"
+    "        ),\n"
+    "        E('div', { className: 'bw-field' },\n"
+    "          t('custom.glow'),\n"
+)
+
+# strokeColor field ends with its hint; that is the last Text control, so the
+# Text section closes right after it and the Icon section opens before the
+# icon-colour field injected by the iconColor patch.
+APPEARANCE_ICON_HEAD_OLD = (
+    "          E('div', { className: 'bw-hint' }, t('custom.stroke.hint')),\n"
+    "        ),\n"
+)
+APPEARANCE_ICON_HEAD_NEW = (
+    "          E('div', { className: 'bw-hint' }, t('custom.stroke.hint')),\n"
+    "        ),\n"
+    "          ),\n"
+    "        ),\n"
+    "        // fusion: section 2/3 — the row glyph: its colour (every row kind) and\n"
+    "        // its shape (folder / workspace rows only, via allowIcon).\n"
+    "        E('div', { className: 'bw-section' },\n"
+    "          E('div', { className: 'bw-section-title' }, t('custom.section.icon')),\n"
+    "          E('div', { className: 'bw-section-body' },\n"
+)
+
+# The icon colour field (injected by the iconColor patch) precedes the icon
+# selection field; the icon selection field closes with `) : null,` right before
+# the preview field, which is where the Icon section closes.
+APPEARANCE_PREVIEW_HEAD_OLD = (
+    "        ) : null,\n"
+    "        E('div', { className: 'bw-field' },\n"
+    "          t('custom.preview'),\n"
+)
+APPEARANCE_PREVIEW_HEAD_NEW = (
+    "        ) : null,\n"
+    "          ),\n"
+    "        ),\n"
+    "        // fusion: section 3/3 — live preview, kept last so it reads as the\n"
+    "        // result of everything above it.\n"
+    "        E('div', { className: 'bw-section' },\n"
+    "          E('div', { className: 'bw-section-title' }, t('custom.section.preview')),\n"
+    "          E('div', { className: 'bw-section-body' },\n"
+    "        E('div', { className: 'bw-field' },\n"
+    "          t('custom.preview'),\n"
+)
+
+# The preview field is the last child of .bw-appearance; close its section.
+APPEARANCE_TAIL_OLD = (
+    "            E('span', { className: 'bw-preview-label' }, t('custom.preview.sample')),\n"
+    "          ),\n"
+    "        ),\n"
+    "      )\n"
+)
+APPEARANCE_TAIL_NEW = (
+    "            E('span', { className: 'bw-preview-label' }, t('custom.preview.sample')),\n"
+    "          ),\n"
+    "        ),\n"
+    "          ),\n"
+    "        ),\n"
+    "      )\n"
+)
+
+APPEARANCE_IA_PATCHES = [
+    (APPEARANCE_HEAD_OLD, APPEARANCE_HEAD_NEW, "appearance text section head"),
+    (APPEARANCE_RGB_OLD, APPEARANCE_RGB_NEW, "appearance rgb disclosure"),
+    (APPEARANCE_RGB_CLOSE_OLD, APPEARANCE_RGB_CLOSE_NEW, "appearance rgb disclosure close"),
+    (APPEARANCE_ICON_HEAD_OLD, APPEARANCE_ICON_HEAD_NEW, "appearance icon section head"),
+    (APPEARANCE_PREVIEW_HEAD_OLD, APPEARANCE_PREVIEW_HEAD_NEW, "appearance preview section head"),
+    (APPEARANCE_TAIL_OLD, APPEARANCE_TAIL_NEW, "appearance tail close"),
+]
+
+# ---- CSS -------------------------------------------------------------------
+# .bw-dialog-input-row gains flex-wrap (the overflow bug); the dialog gets a
+# wider, still-responsive cap; sections, the RGB disclosure and focus rings are
+# new. Every colour comes from a host token, so light/dark both follow.
+APPEARANCE_CSS_OLD = "      '.bw-dialog-input-row{display:flex;gap:6px;align-items:center}',\n"
+APPEARANCE_CSS_NEW = (
+    "      '.bw-dialog-input-row{display:flex;gap:6px;align-items:center;flex-wrap:wrap}',\n"
+    "      '.bw-dialog-input-row > .bw-swatch{flex:none}',\n"
+    "      '.bw-swatch:focus-visible,.bw-seg-btn:focus-visible,.bw-icon-cell:focus-visible,"
+    ".bw-color-input:focus-visible,.bw-rgb-input:focus-visible,.bw-slider:focus-visible,"
+    ".bw-rgb-summary:focus-visible{outline:2px solid var(--dsw-alias-brand-primary,#5b8def);outline-offset:2px}',\n"
+)
+
+APPEARANCE_SECTION_CSS_OLD = "      '.bw-appearance{display:flex;flex-direction:column;gap:10px}',\n"
+APPEARANCE_SECTION_CSS_NEW = (
+    "      '.bw-appearance{display:flex;flex-direction:column;gap:16px}',\n"
+    "      '.bw-section{display:flex;flex-direction:column;gap:10px;min-width:0}',\n"
+    "      '.bw-section + .bw-section{padding-top:14px;border-top:1px solid var(--dsw-alias-border-l1,rgba(127,127,127,.22))}',\n"
+    "      '.bw-section-title{font-size:11px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;"
+    "color:var(--dsw-alias-label-tertiary,#9a9a9a);line-height:1.4}',\n"
+    "      '.bw-section-body{display:flex;flex-direction:column;gap:12px;min-width:0}',\n"
+    "      '.bw-rgb-details{min-width:0}',\n"
+    "      '.bw-rgb-summary{cursor:pointer;font-size:11px;color:var(--dsw-alias-label-quaternary,#8a8a8a);"
+    "list-style:none;width:max-content;padding:2px 0;border-radius:var(--dsw-radius-xs,4px)}',\n"
+    "      '.bw-rgb-summary::-webkit-details-marker{display:none}',\n"
+    "      '.bw-rgb-summary::before{content:\"\u25b8\";display:inline-block;margin-right:4px;transition:transform .12s ease}',\n"
+    "      '.bw-rgb-details[open] > .bw-rgb-summary::before{transform:rotate(90deg)}',\n"
+    "      '.bw-rgb-details[open] > .bw-rgb-row{margin-top:6px}',\n"
+    "      '.bw-rgb-details > .bw-rgb-row{gap:8px;flex-wrap:wrap}',\n"
+    "      '.bw-rgb-input{width:56px}',\n"
+)
+
+APPEARANCE_MODAL_CSS_OLD = (
+    "      '.bw-modal-body{display:flex;flex-direction:column;gap:10px;min-width:300px;max-width:380px;box-sizing:border-box}',\n"
+)
+APPEARANCE_MODAL_CSS_NEW = (
+    "      '.bw-modal-body{display:flex;flex-direction:column;gap:10px;min-width:300px;max-width:380px;box-sizing:border-box}',\n"
+    "      // fusion: the Customize dialog is the only body that needs the wider cap;\n"
+    "      // it stays fluid (width:100% + a cap) so a narrow window still reflows.\n"
+    "      '.bw-custom-dialog .bw-modal-body{width:min(440px,calc(100vw - 64px));max-width:440px;gap:0}',\n"
+)
+
+APPEARANCE_CSS_PATCHES = [
+    (APPEARANCE_CSS_OLD, APPEARANCE_CSS_NEW, "css input row wrap + focus rings"),
+    (APPEARANCE_SECTION_CSS_OLD, APPEARANCE_SECTION_CSS_NEW, "css sections + rgb disclosure"),
+    (APPEARANCE_MODAL_CSS_OLD, APPEARANCE_MODAL_CSS_NEW, "css dialog width"),
+]
+
+APPEARANCE_LOCALE_PATCHES = [
+    (
+        "      'custom.color': '\u989c\u8272',\n",
+        "      'custom.color': '\u989c\u8272',\n"
+        "      'custom.section.text': '\u6587\u672c',\n"
+        "      'custom.section.icon': '\u56fe\u6807',\n"
+        "      'custom.section.preview': '\u9884\u89c8',\n"
+        "      'custom.rgb': '\u9ad8\u7ea7\uff1aRGB \u901a\u9053',\n",
+        "zh appearance sections",
+    ),
+    (
+        "      'custom.color': 'Color',\n",
+        "      'custom.color': 'Color',\n"
+        "      'custom.section.text': 'Text',\n"
+        "      'custom.section.icon': 'Icon',\n"
+        "      'custom.section.preview': 'Preview',\n"
+        "      'custom.rgb': 'Advanced: RGB channels',\n",
+        "en appearance sections",
+    ),
+]
+
+
+def apply_appearance_ia_patch(better: str) -> str:
+    """Regroup the Customize dialog controls into Text / Icon / Preview sections.
+
+    Run AFTER apply_icon_color_patch, so the injected icon-colour field is
+    already present and the Preview-head anchor closes the Icon section.
+    """
+    out = better
+    for anchor, replacement, label in APPEARANCE_IA_PATCHES:
+        assert out.count(anchor) == 1, f"appearance IA anchor {label}: {out.count(anchor)} matches"
+        out = out.replace(anchor, replacement, 1)
+    return out
+
+
+def apply_appearance_css_patch(text: str) -> str:
+    """Overflow fix + section rhythm + focus rings in the stylesheet chunk."""
+    out = text
+    for anchor, replacement, label in APPEARANCE_CSS_PATCHES:
+        assert out.count(anchor) == 1, f"appearance css anchor {label}: {out.count(anchor)} matches"
+        out = out.replace(anchor, replacement, 1)
+    return out
+
+
+def apply_appearance_locale_patch(text: str) -> str:
+    """Section titles in BOTH the zh and the en dictionary."""
+    out = text
+    for anchor, replacement, label in APPEARANCE_LOCALE_PATCHES:
+        assert out.count(anchor) == 1, f"appearance locale anchor {label}: {out.count(anchor)} matches"
+        out = out.replace(anchor, replacement, 1)
+    return out
+
+
 def apply_worktree_patch(better: str) -> str:
     """Bridge the live git-worktrees route into BetterBrowser's root rows."""
 
@@ -873,6 +1108,8 @@ def main() -> int:
     # exact string search, so the extra lines do not disturb steps 1-5.
     better = apply_worktree_patch(better)
     better = apply_icon_color_patch(better)
+    # Customize dialog IA: must run AFTER the iconColor field is injected.
+    better = apply_appearance_ia_patch(better)
     better = apply_form_id_patch(better)
 
     # ---- 1. coding: strip its esbuild wrapper (its module/exports bindings too) —
@@ -966,6 +1203,9 @@ def main() -> int:
         chunk = rewrite_chunk(upstream_text, name)
         if name == "client.locales.js":
             chunk = apply_icon_locale_patch(chunk)
+            chunk = apply_appearance_locale_patch(chunk)
+        if name == "client.styles.js":
+            chunk = apply_appearance_css_patch(chunk)
         assert chunk != upstream_text, f"{name} unchanged"
         assert ("id: '%s'" % OLD_ID) not in chunk, f"{name} still registers old id"
         dest = SRC / name
