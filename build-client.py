@@ -448,6 +448,28 @@ WT_ENTRY_TAIL_NEW = (
     "        return rows\n"
 )
 
+# WorkspaceRow's fallback trigger (used when no shared-menu hook is handed
+# down, i.e. the fusion worktree rows) only carried the KEYBOARD trigger
+# (ContextMenu / Shift+F10) from menuTriggerProps, so a MOUSE right-click on a
+# worktree row was never bound to the DOM at all and nothing happened. FolderRow
+# writes `onContextMenu` explicitly, which is why folder rows work.
+#
+# The mouse handler is added to the FALLBACK branch only: the shared-menu branch
+# (`menuHook.getTriggerProps(...)`) owns its own onContextMenu and is left
+# byte-identical, so an official workspace row can never get two handlers (no
+# double menu) and never loses the shared one.
+WT_FALLBACK_OLD = (
+    "        : { ...(fallbackTrigger || {}), tabIndex: 0, onKeyDown: (event) => { "
+    "rowKeyDown(event); if (fallbackTrigger && fallbackTrigger.onKeyDown) "
+    "fallbackTrigger.onKeyDown(event) } }\n"
+)
+WT_FALLBACK_NEW = (
+    "        : { ...(fallbackTrigger || {}), tabIndex: 0, "
+    "...(typeof onContextMenu === 'function' ? { onContextMenu } : null), "
+    "onKeyDown: (event) => { rowKeyDown(event); if (fallbackTrigger && "
+    "fallbackTrigger.onKeyDown) fallbackTrigger.onKeyDown(event) } }\n"
+)
+
 # keyOf(): worktree rows need a stable appearance key of their own.
 WT_KEYOF_OLD = "        if (kind === 'session') return 'session:' + payload.id\n"
 WT_KEYOF_NEW = (
@@ -532,6 +554,9 @@ def apply_worktree_patch(better: str) -> str:
         "        }, subLabel) : null,\n"
     )
     out = once(out, label_line, label_line + sub_label_line, "WorkspaceRow subLabel")
+    # 6b. WorkspaceRow fallback trigger: bind the MOUSE right-click as well.
+    #     (The shared-menu branch above it is deliberately left untouched.)
+    out = once(out, WT_FALLBACK_OLD, WT_FALLBACK_NEW, "WorkspaceRow fallback contextmenu")
     # 7. worktree rows are appended inside renderWorkspaceEntry, under the
     #    project row they belong to (no root-level group row any more).
     out = once(out, WT_ENTRY_TAIL_OLD, WT_ENTRY_TAIL_NEW, "entry tail")

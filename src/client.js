@@ -2742,7 +2742,7 @@ window.__ModuleLoader__.load({
       const fallbackTrigger = menuTriggerProps(onContextMenu)
       const trigger = menuHook && typeof menuHook.getTriggerProps === 'function'
         ? menuHook.getTriggerProps(menuTarget, { tabIndex: 0, onKeyDown: rowKeyDown }, openerId)
-        : { ...(fallbackTrigger || {}), tabIndex: 0, onKeyDown: (event) => { rowKeyDown(event); if (fallbackTrigger && fallbackTrigger.onKeyDown) fallbackTrigger.onKeyDown(event) } }
+        : { ...(fallbackTrigger || {}), tabIndex: 0, ...(typeof onContextMenu === 'function' ? { onContextMenu } : null), onKeyDown: (event) => { rowKeyDown(event); if (fallbackTrigger && fallbackTrigger.onKeyDown) fallbackTrigger.onKeyDown(event) } }
       // The shared button factory needs a target; folder rows that carry no
       // workspaceId keep the right-click path only.
       const factoryButton = menuTarget && typeof renderFactorySlot === 'function'
