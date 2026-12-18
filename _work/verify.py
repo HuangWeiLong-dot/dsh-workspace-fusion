@@ -1,0 +1,11 @@
+﻿import io,re
+t=io.open('src/client.js',encoding='utf-8').read()
+l=io.open('src/client.locales.js',encoding='utf-8').read()
+print("iconColor client.js:", t.count("iconColor"))
+print("rowIconColorOf:", t.count("rowIconColorOf"))
+print("group:worktrees:", t.count("group:worktrees"))
+print("if (false) {:", t.count("if (false) {"))
+print("IconBranchOutline16:", t.count("IconBranchOutline16"))
+print("locales iconColor:", l.count("iconColor"))
+print("zh key:", l.count("'custom.iconColor':"), "en key:", l.count("'custom.iconColor.hint':"))
+print("style: iconColor ?", t.count("style: iconColor ? { color: iconColor } : undefined"))

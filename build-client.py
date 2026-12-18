@@ -495,6 +495,244 @@ WT_PICK_NEW = (
     "            : current.kind === 'workspace' ? (payload.title || payload.leaf)\n"
 )
 
+# ---------------------------------------------------------------------------
+# 7. Icon colour: a per-row / global `iconColor` appearance field.
+#
+# Upstream paints the row glyph from CSS only (`.bw-row-icon{color:
+# var(--dsw-alias-label-tertiary,...)}`) and `readAppearance` drops every field
+# it does not declare, so an `iconColor` written into storage never reached the
+# DOM. The patch below adds the field to the data model, applies it to the ICON
+# CONTAINER only (never to the row, so the label keeps its own colour), and
+# exposes it in the appearance controls for EVERY row kind.
+#
+# Default behaviour is untouched: an empty `iconColor` produces NO inline
+# colour at all, so the glyph keeps following the theme through the CSS rule.
+# ---------------------------------------------------------------------------
+
+ICON_APPEARANCE_PATCHES = [
+    # ---- data model -------------------------------------------------------
+    (
+        "const DEFAULT_APPEARANCE = { color: '', glow: 0, weight: 0, shadow: false, stroke: false, strokeWidth: 1, strokeColor: '#808080' }",
+        "const DEFAULT_APPEARANCE = { color: '', glow: 0, weight: 0, shadow: false, stroke: false, strokeWidth: 1, strokeColor: '#808080', iconColor: '' }",
+        "DEFAULT_APPEARANCE",
+    ),
+    (
+        "const APPEARANCE_FIELDS = ['color', 'glow', 'weight', 'shadow', 'stroke', 'strokeWidth', 'strokeColor']",
+        "const APPEARANCE_FIELDS = ['color', 'glow', 'weight', 'shadow', 'stroke', 'strokeWidth', 'strokeColor', 'iconColor']",
+        "APPEARANCE_FIELDS",
+    ),
+    (
+        "        color: typeof src.color === 'string' ? src.color : '',\n",
+        "        color: typeof src.color === 'string' ? src.color : '',\n"
+        "        // fusion: icon colour. Absent on every pre-existing snapshot, and an\n"
+        "        // absent/empty value means \"not configured\" = keep following the theme.\n"
+        "        iconColor: typeof src.iconColor === 'string' ? src.iconColor : '',\n",
+        "readAppearance iconColor",
+    ),
+    # Keep the baked store default in lockstep with DEFAULT_APPEARANCE.
+    (
+        "prefs: { sessionLimit: 0, sessionAgeDays: 0, appearance: { color: '', glow: 0, weight: 0, shadow: false, stroke: false, strokeWidth: 1, strokeColor: '#808080' } }",
+        "prefs: { sessionLimit: 0, sessionAgeDays: 0, appearance: { color: '', glow: 0, weight: 0, shadow: false, stroke: false, strokeWidth: 1, strokeColor: '#808080', iconColor: '' } }",
+        "store init appearance",
+    ),
+    # ---- rendering: per-row resolver next to rowStyleOf -------------------
+    (
+        "      const rowStyleOf = (key) => {\n",
+        "      // fusion: the ICON colour of a row, resolved against the live theme (an\n"
+        "      // `auto:N` token repaints on a theme flip, exactly like the label colour).\n"
+        "      // Returns '' when nothing is configured — the caller then adds NO inline\n"
+        "      // colour and the glyph keeps following the theme through CSS.\n"
+        "      const rowIconColorOf = (key) => {\n"
+        "        const appearance = appearanceOf(key)\n"
+        "        const raw = appearance && typeof appearance.iconColor === 'string' ? appearance.iconColor : ''\n"
+        "        return raw === '' ? '' : resolveColorValue(raw, autoDarkTheme)\n"
+        "      }\n"
+        "      const rowStyleOf = (key) => {\n",
+        "rowIconColorOf",
+    ),
+    # ---- rendering: row components accept + apply iconColor ---------------
+    (
+        "dragEvents, custStyle, iconMode, pulse, active, dataRowKey, t })",
+        "dragEvents, custStyle, iconMode, iconColor, pulse, active, dataRowKey, t })",
+        "FolderRow signature",
+    ),
+    (
+        "E('span', { className: cls('bw-row-icon', 'bw-folder-cell', active && !pulse && 'bw-folder-active') }, iconChild),",
+        "E('span', { className: cls('bw-row-icon', 'bw-folder-cell', active && !pulse && 'bw-folder-active'), style: iconColor ? { color: iconColor } : undefined }, iconChild),",
+        "FolderRow icon span",
+    ),
+    (
+        "subLabel, gitIcon, t, ot,",
+        "subLabel, gitIcon, iconColor, t, ot,",
+        "WorkspaceRow signature",
+    ),
+    (
+        "E('span', { className: cls('bw-row-icon', 'bw-folder-cell', currentInside && !pulse && 'bw-folder-active') }, iconChild),",
+        "E('span', { className: cls('bw-row-icon', 'bw-folder-cell', currentInside && !pulse && 'bw-folder-active'), style: iconColor ? { color: iconColor } : undefined }, iconChild),",
+        "WorkspaceRow icon span",
+    ),
+    (
+        "dragActive, custStyle, breathing,",
+        "dragActive, custStyle, iconColor, breathing,",
+        "SessionRow signature",
+    ),
+    (
+        "        leadingMarker\n"
+        "          ? E('span', { className: 'bw-row-icon', title: primary ? primary.label : undefined }, leadingMarker)\n"
+        "          : leadingSpacer\n"
+        "            ? E('span', { className: 'bw-row-icon', 'aria-hidden': true })\n"
+        "            : null,",
+        "        leadingMarker\n"
+        "          ? E('span', { className: 'bw-row-icon', title: primary ? primary.label : undefined, style: iconColor ? { color: iconColor } : undefined }, leadingMarker)\n"
+        "          : leadingSpacer\n"
+        "            ? E('span', { className: 'bw-row-icon', 'aria-hidden': true, style: iconColor ? { color: iconColor } : undefined })\n"
+        "            : null,",
+        "SessionRow leading icon",
+    ),
+    (
+        "dragEvents, custStyle, pulse, dataRowKey, t })",
+        "dragEvents, custStyle, iconColor, pulse, dataRowKey, t })",
+        "SessionGroupRow signature",
+    ),
+    (
+        "        E('span', { className: cls('bw-chevron', expanded && 'bw-chevron-open') }, E('span', { className: 'bw-arrow' }, icon('IconTriangleRightFill14', 14))),\n"
+        "        // Session groups have no icon slot: a collapsed group with hidden\n"
+        "        // status relays through a breathing official StateDot instead.\n"
+        "        pulse ? E(PulseGlow, { state: pulse }, typeof ui.StateDot === 'function' ? E(ui.StateDot, { state: pulse, size: 10 }) : null) : null,",
+        "        // fusion: a session group has no icon slot, so its leading glyphs (the\n"
+        "        // chevron and the relay dot) take the configured icon colour instead.\n"
+        "        E('span', { className: cls('bw-chevron', expanded && 'bw-chevron-open'), style: iconColor ? { color: iconColor } : undefined }, E('span', { className: 'bw-arrow' }, icon('IconTriangleRightFill14', 14))),\n"
+        "        // Session groups have no icon slot: a collapsed group with hidden\n"
+        "        // status relays through a breathing official StateDot instead.\n"
+        "        pulse ? (iconColor\n"
+        "          ? E('span', { style: { color: iconColor } }, E(PulseGlow, { state: pulse }, typeof ui.StateDot === 'function' ? E(ui.StateDot, { state: pulse, size: 10 }) : null))\n"
+        "          : E(PulseGlow, { state: pulse }, typeof ui.StateDot === 'function' ? E(ui.StateDot, { state: pulse, size: 10 }) : null)) : null,",
+        "SessionGroupRow glyphs",
+    ),
+    # ---- rendering: call sites -------------------------------------------
+    (
+        "custStyle: rowStyleOf('group:' + group.id),",
+        "custStyle: rowStyleOf('group:' + group.id),\n            iconColor: rowIconColorOf('group:' + group.id),",
+        "sgroup call site",
+    ),
+    (
+        "custStyle: rowStyleOf('session:' + session.id),",
+        "custStyle: rowStyleOf('session:' + session.id),\n          iconColor: rowIconColorOf('session:' + session.id),",
+        "session call site",
+    ),
+    (
+        "custStyle: rowStyleOf('workspace:' + workspace.workspaceId),",
+        "custStyle: rowStyleOf('workspace:' + workspace.workspaceId),\n          iconColor: rowIconColorOf('workspace:' + workspace.workspaceId),",
+        "workspace call site",
+    ),
+    (
+        "custStyle: rowStyleOf('group:' + idPath),",
+        "custStyle: rowStyleOf('group:' + idPath),\n          iconColor: rowIconColorOf('group:' + idPath),",
+        "folder call site",
+    ),
+    # ---- UI: appearance controls -----------------------------------------
+    (
+        "      useAutoThemeDark()\n",
+        "      const autoDark = useAutoThemeDark()\n",
+        "controls theme snapshot",
+    ),
+    (
+        "      const strokeColor = appearance.strokeColor\n",
+        "      const strokeColor = appearance.strokeColor\n"
+        "      // fusion: icon colour. The raw value (a hex or an `auto:N` token) stays in\n"
+        "      // the draft; the control shows the RESOLVED hex for the live theme.\n"
+        "      const iconColorRaw = appearance.iconColor || ''\n"
+        "      const iconColor = resolveColorValue(iconColorRaw, autoDark)\n",
+        "controls iconColor read",
+    ),
+    (
+        "        allowIcon ? E('div', { className: 'bw-field' },\n          t('custom.icon'),",
+        "        // fusion: the icon COLOUR is offered for every row kind — it is a\n"
+        "        // different switch from the icon SELECTION grid (`allowIcon`), which\n"
+        "        // only exists where a row actually renders a glyph.\n"
+        "        E('div', { className: 'bw-field' },\n"
+        "          t('custom.iconColor'),\n"
+        "          E('div', { className: 'bw-dialog-input-row' },\n"
+        "            SWATCHES.map((swatch) => E('button', {\n"
+        "              key: swatch || 'none',\n"
+        "              type: 'button',\n"
+        "              className: cls('bw-swatch', iconColorRaw === swatch && 'bw-swatch-active'),\n"
+        "              style: swatch === '' ? undefined : { background: swatch },\n"
+        "              'aria-label': swatch === '' ? t('custom.reset') : swatch,\n"
+        "              onClick: () => patch({ iconColor: swatch }),\n"
+        "            })),\n"
+        "            AUTO_COLOR_TOKENS.map((token, index) => E('button', {\n"
+        "              key: token,\n"
+        "              type: 'button',\n"
+        "              className: cls('bw-swatch', iconColorRaw === token && 'bw-swatch-active'),\n"
+        "              style: { background: resolveAutoColor(token, autoDark) },\n"
+        "              'aria-label': AUTO_COLOR_SLOTS[index] ? AUTO_COLOR_SLOTS[index].name : token,\n"
+        "              title: AUTO_COLOR_SLOTS[index] ? AUTO_COLOR_SLOTS[index].name : token,\n"
+        "              onClick: () => patch({ iconColor: token }),\n"
+        "            })),\n"
+        "            E('input', {\n"
+        "              type: 'color',\n"
+        "              className: 'bw-color-input',\n"
+        "              value: colorToRgb(iconColor) ? iconColor : '#5b8def',\n"
+        "              onChange: (e) => patch({ iconColor: e.target.value }),\n"
+        "            }),\n"
+        "          ),\n"
+        "          E('div', { className: 'bw-hint' }, t('custom.iconColor.hint')),\n"
+        "        ),\n"
+        "        allowIcon ? E('div', { className: 'bw-field' },\n          t('custom.icon'),",
+        "controls icon colour field",
+    ),
+    (
+        "            allowIcon ? E('span', { className: 'bw-preview-icon' }, iconOf(iconMode, true)) : null,",
+        "            // fusion: the preview always shows a glyph so the icon colour is\n"
+        "            // visible for every row kind; no inline colour when unset.\n"
+        "            E('span', { className: 'bw-preview-icon', style: iconColor ? { color: iconColor } : undefined }, iconOf(iconMode, true)),",
+        "preview icon",
+    ),
+    (
+        "          stroke: draft.stroke,\n          strokeWidth: draft.strokeWidth,\n",
+        "          stroke: draft.stroke,\n          strokeWidth: draft.strokeWidth,\n          iconColor: draft.iconColor,\n",
+        "commit entry",
+    ),
+]
+
+# zh / en dictionaries of the better locale chunk (both must carry the new
+# keys, otherwise one language would render the raw key name).
+ICON_LOCALE_PATCHES = [
+    (
+        "      'custom.color': '\u989c\u8272',\n",
+        "      'custom.color': '\u989c\u8272',\n"
+        "      'custom.iconColor': '\u56fe\u6807\u989c\u8272',\n"
+        "      'custom.iconColor.hint': '\u56fe\u6807\u989c\u8272\u7559\u7a7a\u5373\u8ddf\u968f\u4e3b\u9898\uff1b\u53ef\u70b9\u9009\u9884\u8bbe\u8272\u3001\u4e3b\u9898\u8272\u69fd\uff08\u5207\u6362\u4e3b\u9898\u81ea\u52a8\u6362\u8272\uff09\u6216\u81ea\u5b9a\u4e49\u53d6\u8272\u3002',\n",
+        "zh iconColor",
+    ),
+    (
+        "      'custom.color': 'Color',\n",
+        "      'custom.color': 'Color',\n"
+        "      'custom.iconColor': 'Icon color',\n"
+        "      'custom.iconColor.hint': 'Leave the icon color empty to follow the theme; pick a preset, a theme slot (re-coloured on a theme flip) or any custom color.',\n",
+        "en iconColor",
+    ),
+]
+
+
+def apply_icon_color_patch(better: str) -> str:
+    """Add the `iconColor` appearance field (data model + render + UI)."""
+    out = better
+    for anchor, replacement, label in ICON_APPEARANCE_PATCHES:
+        assert out.count(anchor) == 1, f"iconColor anchor {label}: {out.count(anchor)} matches"
+        out = out.replace(anchor, replacement, 1)
+    return out
+
+
+def apply_icon_locale_patch(text: str) -> str:
+    """Add the icon-colour keys to BOTH the zh and the en dictionary."""
+    out = text
+    for anchor, replacement, label in ICON_LOCALE_PATCHES:
+        assert out.count(anchor) == 1, f"iconColor locale anchor {label}: {out.count(anchor)} matches"
+        out = out.replace(anchor, replacement, 1)
+    return out
+
 
 def apply_worktree_patch(better: str) -> str:
     """Bridge the live git-worktrees route into BetterBrowser's root rows."""
@@ -564,6 +802,11 @@ def apply_worktree_patch(better: str) -> str:
     out = once(out, WT_KEYOF_OLD, WT_KEYOF_NEW, "keyOf worktree")
     out = once(out, WT_MENU_OLD, WT_MENU_NEW, "menu worktree")
     out = once(out, WT_PICK_OLD, WT_PICK_NEW, "customize name")
+    # worktree rows reuse WorkspaceRow, so they only need the resolved colour.
+    out = once(out, "            custStyle: wtCustStyle,\n",
+               "            custStyle: wtCustStyle,\n"
+               "            iconColor: rowIconColorOf(key),\n",
+               "worktree iconColor")
     return out
 
 
@@ -629,6 +872,7 @@ def main() -> int:
     # Applied before the fusion splicing below; every later anchor is found by
     # exact string search, so the extra lines do not disturb steps 1-5.
     better = apply_worktree_patch(better)
+    better = apply_icon_color_patch(better)
     better = apply_form_id_patch(better)
 
     # ---- 1. coding: strip its esbuild wrapper (its module/exports bindings too) —
@@ -720,6 +964,8 @@ def main() -> int:
     for name, src_path in BETTER_CHUNKS.items():
         upstream_text = read_upstream(src_path)
         chunk = rewrite_chunk(upstream_text, name)
+        if name == "client.locales.js":
+            chunk = apply_icon_locale_patch(chunk)
         assert chunk != upstream_text, f"{name} unchanged"
         assert ("id: '%s'" % OLD_ID) not in chunk, f"{name} still registers old id"
         dest = SRC / name

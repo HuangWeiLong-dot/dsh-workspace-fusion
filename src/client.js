@@ -1328,7 +1328,7 @@ window.__ModuleLoader__.load({
       // LITERAL, not a spread of DEFAULT_APPEARANCE: init() is eval-harness
       // friendly (no cross-section reference), and the smoke suite asserts the
       // two stay in lockstep field by field.
-      init: () => ({ expanded: {}, sessionsExpanded: {}, sessionGroups: {}, sessionOrder: {}, prefs: { sessionLimit: 0, sessionAgeDays: 0, appearance: { color: '', glow: 0, weight: 0, shadow: false, stroke: false, strokeWidth: 1, strokeColor: '#808080' } }, styling: {}, groupBy: 'workspace-tree', orderBy: 'manual', sessionPosition: 'before', archivedFilter: 'default', workspaceArchivedFilters: {}, workspaceGroupMode: 'disk-slash', sessionTitleSlash: true, workspaceTitleSlash: true, ungroupedOpen: true, folders: { ws: {}, sess: {} }, folderOrder: {}, sessionGroupOrder: {} }),
+      init: () => ({ expanded: {}, sessionsExpanded: {}, sessionGroups: {}, sessionOrder: {}, prefs: { sessionLimit: 0, sessionAgeDays: 0, appearance: { color: '', glow: 0, weight: 0, shadow: false, stroke: false, strokeWidth: 1, strokeColor: '#808080', iconColor: '' } }, styling: {}, groupBy: 'workspace-tree', orderBy: 'manual', sessionPosition: 'before', archivedFilter: 'default', workspaceArchivedFilters: {}, workspaceGroupMode: 'disk-slash', sessionTitleSlash: true, workspaceTitleSlash: true, ungroupedOpen: true, folders: { ws: {}, sess: {} }, folderOrder: {}, sessionGroupOrder: {} }),
       // NOTE: hydration REPLACES the state with the persisted whole value —
       // init defaults never merge. Every action must tolerate a missing key
       // (states persisted by older plugin versions lack sessionGroups), and
@@ -2567,8 +2567,8 @@ window.__ModuleLoader__.load({
     // so a missing appearance record means "this browser predates the flip"
     // and keeps the outline it was built with). Fresh installs never hydrate;
     // createViewStore's init bakes this default into prefs.appearance.
-    const DEFAULT_APPEARANCE = { color: '', glow: 0, weight: 0, shadow: false, stroke: false, strokeWidth: 1, strokeColor: '#808080' }
-    const APPEARANCE_FIELDS = ['color', 'glow', 'weight', 'shadow', 'stroke', 'strokeWidth', 'strokeColor']
+    const DEFAULT_APPEARANCE = { color: '', glow: 0, weight: 0, shadow: false, stroke: false, strokeWidth: 1, strokeColor: '#808080', iconColor: '' }
+    const APPEARANCE_FIELDS = ['color', 'glow', 'weight', 'shadow', 'stroke', 'strokeWidth', 'strokeColor', 'iconColor']
     const clampStrokeWidth = (raw) => {
       const n = Number(raw)
       if (!isFinite(n) || n <= 0) return DEFAULT_APPEARANCE.strokeWidth
@@ -2584,6 +2584,9 @@ window.__ModuleLoader__.load({
       const src = raw && typeof raw === 'object' ? raw : {}
       return {
         color: typeof src.color === 'string' ? src.color : '',
+        // fusion: icon colour. Absent on every pre-existing snapshot, and an
+        // absent/empty value means "not configured" = keep following the theme.
+        iconColor: typeof src.iconColor === 'string' ? src.iconColor : '',
         glow: Math.max(0, Number(src.glow) || 0),
         weight: Number(src.weight) || 0,
         shadow: src.shadow === true,
@@ -2682,7 +2685,7 @@ window.__ModuleLoader__.load({
       },
     }
 
-    function FolderRow({ node, depth, expanded, onToggle, onContextMenu, dropInto, dropSlot, dragEvents, custStyle, iconMode, pulse, active, dataRowKey, t }) {
+    function FolderRow({ node, depth, expanded, onToggle, onContextMenu, dropInto, dropSlot, dragEvents, custStyle, iconMode, iconColor, pulse, active, dataRowKey, t }) {
       const total = countWorkspaces(node)
       const iconEl = iconOf(iconMode, expanded)
       // Hidden status dots breathe on the icon; with the icon hidden (mode
@@ -2712,14 +2715,14 @@ window.__ModuleLoader__.load({
         // until hover, swapping in for the folder glyph; the arrow spins
         // open with the row.
         E('span', { className: cls('bw-chevron', expanded && 'bw-chevron-open') }, E('span', { className: 'bw-arrow' }, icon('IconTriangleRightFill14', 14))),
-        E('span', { className: cls('bw-row-icon', 'bw-folder-cell', active && !pulse && 'bw-folder-active') }, iconChild),
+        E('span', { className: cls('bw-row-icon', 'bw-folder-cell', active && !pulse && 'bw-folder-active'), style: iconColor ? { color: iconColor } : undefined }, iconChild),
         // A row that already carries a custom label glow breathes in sync.
         E('span', { className: cls('bw-row-label', pulse && custStyle && custStyle.textShadow && 'bw-pulse-text') }, node.name),
         total > 0 ? E('span', { className: 'bw-row-count' }, String(total)) : null,
       )
     }
 
-    function WorkspaceRow({ workspace, depth, count, sessionsOpen, onToggle, onStart, onContextMenu, currentInside, menuOpen: menuOpenProp, dropHalf, dropInto, dragEvents, custStyle, iconMode, pulse, newSessionLabel, newSessionAria, hoverBody, dataRowKey, subLabel, gitIcon, t, ot, useContextMenu, useContextMenuOpener, useContextMenuTarget, renderFactorySlot }) {
+    function WorkspaceRow({ workspace, depth, count, sessionsOpen, onToggle, onStart, onContextMenu, currentInside, menuOpen: menuOpenProp, dropHalf, dropInto, dragEvents, custStyle, iconMode, pulse, newSessionLabel, newSessionAria, hoverBody, dataRowKey, subLabel, gitIcon, iconColor, t, ot, useContextMenu, useContextMenuOpener, useContextMenuTarget, renderFactorySlot }) {
       const title = workspace.title || workspace.leaf
       const menuTarget = workspace.workspaceId !== undefined && workspace.path
         ? { kind: 'workspace', value: { workspaceId: workspace.workspaceId, path: String(workspace.path), displayTitle: String(title || '') } }
@@ -2778,7 +2781,7 @@ window.__ModuleLoader__.load({
         // open with the row; a subtree holding the current session tints
         // the folder glyph blue (folderActive), not the whole row.
         E('span', { className: cls('bw-chevron', sessionsOpen && 'bw-chevron-open') }, E('span', { className: 'bw-arrow' }, icon('IconTriangleRightFill14', 14))),
-        E('span', { className: cls('bw-row-icon', 'bw-folder-cell', currentInside && !pulse && 'bw-folder-active') }, iconChild),
+        E('span', { className: cls('bw-row-icon', 'bw-folder-cell', currentInside && !pulse && 'bw-folder-active'), style: iconColor ? { color: iconColor } : undefined }, iconChild),
         E('span', { className: cls('bw-row-label', '_title', pulse && custStyle && custStyle.textShadow && 'bw-pulse-text'), title: workspace.title || workspace.leaf }, workspace.leaf),
         subLabel ? E('span', {
           className: 'bw-row-sublabel', title: subLabel,
@@ -2960,7 +2963,7 @@ window.__ModuleLoader__.load({
       return { onPointerEnter: () => {}, onPointerLeave: () => {} }
     }
 
-    function SessionRow({ node, depth, nested, current, onOpen, onContextMenu, now, dropHalf, dragEvents, dragActive, custStyle, breathing, sessionActions, leadingSeats, dataRowKey, selecting, selected, onSelectToggle, t, useContextMenu, useContextMenuOpener, useContextMenuTarget, renderFactorySlot }) {
+    function SessionRow({ node, depth, nested, current, onOpen, onContextMenu, now, dropHalf, dragEvents, dragActive, custStyle, iconColor, breathing, sessionActions, leadingSeats, dataRowKey, selecting, selected, onSelectToggle, t, useContextMenu, useContextMenuOpener, useContextMenuTarget, renderFactorySlot }) {
       const title = node.leaf || node.title
       // Archived rows answer every status entry as unread-free (official
       // {...node, completed:false}) and drop the idle placeholder.
@@ -3171,9 +3174,9 @@ window.__ModuleLoader__.load({
           }, selected ? icon('IconCheckOutlineRegular', 12) : null)
           : null,
         leadingMarker
-          ? E('span', { className: 'bw-row-icon', title: primary ? primary.label : undefined }, leadingMarker)
+          ? E('span', { className: 'bw-row-icon', title: primary ? primary.label : undefined, style: iconColor ? { color: iconColor } : undefined }, leadingMarker)
           : leadingSpacer
-            ? E('span', { className: 'bw-row-icon', 'aria-hidden': true })
+            ? E('span', { className: 'bw-row-icon', 'aria-hidden': true, style: iconColor ? { color: iconColor } : undefined })
             : null,
         hostTitle
           ? E(ui.MarqueeText, { className: 'bw-row-label _title bw-title', ref: hostTitleRef }, title)
@@ -3217,7 +3220,7 @@ window.__ModuleLoader__.load({
     // dropSlot (v0.44.0, issue #29) is the session-side twin of the group
     // rows' edge band: the outer thirds of the row split open as an insertion
     // slot for SIBLING ordering, the middle third stays "drop into".
-    function SessionGroupRow({ name, depth, expanded, count, onToggle, onContextMenu, dropInto, dropSlot, dragEvents, custStyle, pulse, dataRowKey, t }) {
+    function SessionGroupRow({ name, depth, expanded, count, onToggle, onContextMenu, dropInto, dropSlot, dragEvents, custStyle, iconColor, pulse, dataRowKey, t }) {
       return E('div', {
         className: cls('bw-row', 'bw-sgroup-row',
           dropSlot === 'before' && 'bw-slot-above', dropSlot === 'after' && 'bw-slot-below',
@@ -3233,10 +3236,14 @@ window.__ModuleLoader__.load({
       },
         // Session groups are a plugin concept: their chevron stays visible
         // (only the official container rows hide it until hover).
-        E('span', { className: cls('bw-chevron', expanded && 'bw-chevron-open') }, E('span', { className: 'bw-arrow' }, icon('IconTriangleRightFill14', 14))),
+        // fusion: a session group has no icon slot, so its leading glyphs (the
+        // chevron and the relay dot) take the configured icon colour instead.
+        E('span', { className: cls('bw-chevron', expanded && 'bw-chevron-open'), style: iconColor ? { color: iconColor } : undefined }, E('span', { className: 'bw-arrow' }, icon('IconTriangleRightFill14', 14))),
         // Session groups have no icon slot: a collapsed group with hidden
         // status relays through a breathing official StateDot instead.
-        pulse ? E(PulseGlow, { state: pulse }, typeof ui.StateDot === 'function' ? E(ui.StateDot, { state: pulse, size: 10 }) : null) : null,
+        pulse ? (iconColor
+          ? E('span', { style: { color: iconColor } }, E(PulseGlow, { state: pulse }, typeof ui.StateDot === 'function' ? E(ui.StateDot, { state: pulse, size: 10 }) : null))
+          : E(PulseGlow, { state: pulse }, typeof ui.StateDot === 'function' ? E(ui.StateDot, { state: pulse, size: 10 }) : null)) : null,
         E('span', { className: 'bw-row-label' }, name),
         count > 0 ? E('span', { className: 'bw-row-count' }, String(count)) : null,
       )
@@ -3560,7 +3567,7 @@ window.__ModuleLoader__.load({
       const appearance = readAppearance(value)
       // Subscribe to the theme flip: a row may carry an `auto:N` token, and the
       // controls must show/preview the colour that token paints right now.
-      useAutoThemeDark()
+      const autoDark = useAutoThemeDark()
       // Displayed/every control below uses the RESOLVED hex; the raw value stays
       // in the draft, so committing without touching the colour keeps the token
       // (and with it the theme-following behaviour).
@@ -3571,6 +3578,10 @@ window.__ModuleLoader__.load({
       const stroke = appearance.stroke
       const strokeWidth = appearance.strokeWidth
       const strokeColor = appearance.strokeColor
+      // fusion: icon colour. The raw value (a hex or an `auto:N` token) stays in
+      // the draft; the control shows the RESOLVED hex for the live theme.
+      const iconColorRaw = appearance.iconColor || ''
+      const iconColor = resolveColorValue(iconColorRaw, autoDark)
       const iconMode = value && value.icon ? value.icon : 'solid'
       // The glyph this choice actually resolves to on THIS host: a value saved
       // before the host renamed its icon set still highlights a real cell.
@@ -3736,6 +3747,38 @@ window.__ModuleLoader__.load({
           ),
           E('div', { className: 'bw-hint' }, t('custom.stroke.hint')),
         ),
+        // fusion: the icon COLOUR is offered for every row kind — it is a
+        // different switch from the icon SELECTION grid (`allowIcon`), which
+        // only exists where a row actually renders a glyph.
+        E('div', { className: 'bw-field' },
+          t('custom.iconColor'),
+          E('div', { className: 'bw-dialog-input-row' },
+            SWATCHES.map((swatch) => E('button', {
+              key: swatch || 'none',
+              type: 'button',
+              className: cls('bw-swatch', iconColorRaw === swatch && 'bw-swatch-active'),
+              style: swatch === '' ? undefined : { background: swatch },
+              'aria-label': swatch === '' ? t('custom.reset') : swatch,
+              onClick: () => patch({ iconColor: swatch }),
+            })),
+            AUTO_COLOR_TOKENS.map((token, index) => E('button', {
+              key: token,
+              type: 'button',
+              className: cls('bw-swatch', iconColorRaw === token && 'bw-swatch-active'),
+              style: { background: resolveAutoColor(token, autoDark) },
+              'aria-label': AUTO_COLOR_SLOTS[index] ? AUTO_COLOR_SLOTS[index].name : token,
+              title: AUTO_COLOR_SLOTS[index] ? AUTO_COLOR_SLOTS[index].name : token,
+              onClick: () => patch({ iconColor: token }),
+            })),
+            E('input', {
+              type: 'color',
+              className: 'bw-color-input',
+              value: colorToRgb(iconColor) ? iconColor : '#5b8def',
+              onChange: (e) => patch({ iconColor: e.target.value }),
+            }),
+          ),
+          E('div', { className: 'bw-hint' }, t('custom.iconColor.hint')),
+        ),
         allowIcon ? E('div', { className: 'bw-field' },
           t('custom.icon'),
           E('div', { className: 'bw-icon-tabs', role: 'tablist', 'aria-label': t('custom.icon') },
@@ -3807,7 +3850,9 @@ window.__ModuleLoader__.load({
               ...(previewStroke || null),
             },
           },
-            allowIcon ? E('span', { className: 'bw-preview-icon' }, iconOf(iconMode, true)) : null,
+            // fusion: the preview always shows a glyph so the icon colour is
+            // visible for every row kind; no inline colour when unset.
+            E('span', { className: 'bw-preview-icon', style: iconColor ? { color: iconColor } : undefined }, iconOf(iconMode, true)),
             E('span', { className: 'bw-preview-label' }, t('custom.preview.sample')),
           ),
         ),
@@ -3853,6 +3898,7 @@ window.__ModuleLoader__.load({
           shadow: draft.shadow || undefined,
           stroke: draft.stroke,
           strokeWidth: draft.strokeWidth,
+          iconColor: draft.iconColor,
           ...(allowIcon ? { icon: draft.icon || 'solid' } : {}),
         }
         onChange(unchanged ? null : entry)
@@ -5179,6 +5225,15 @@ window.__ModuleLoader__.load({
       // field by this row's own entry.
       const defaultAppearance = readAppearance(prefsMap.appearance)
       const appearanceOf = (key) => mergeAppearance(defaultAppearance, styleEntry(key))
+      // fusion: the ICON colour of a row, resolved against the live theme (an
+      // `auto:N` token repaints on a theme flip, exactly like the label colour).
+      // Returns '' when nothing is configured — the caller then adds NO inline
+      // colour and the glyph keeps following the theme through CSS.
+      const rowIconColorOf = (key) => {
+        const appearance = appearanceOf(key)
+        const raw = appearance && typeof appearance.iconColor === 'string' ? appearance.iconColor : ''
+        return raw === '' ? '' : resolveColorValue(raw, autoDarkTheme)
+      }
       const rowStyleOf = (key) => {
         const appearance = appearanceOf(key)
         // `auto:N` tokens resolve against the LIVE theme here, which is what makes
@@ -6919,6 +6974,7 @@ window.__ModuleLoader__.load({
             dropSlot: sgroupSlotOf(group.path),
             dragEvents: sgroupDropEvents(workspaceId, group.path),
             custStyle: rowStyleOf('group:' + group.id),
+            iconColor: rowIconColorOf('group:' + group.id),
             t,
           }))
           if (open) out.push(...renderSessionNode(group, workspaceId, groupDepth, true))
@@ -6951,6 +7007,7 @@ window.__ModuleLoader__.load({
           dragEvents: workspaceId && !session.archived ? sessionDragEvents(session, workspaceId) : undefined,
           dragActive: drag !== null,
           custStyle: rowStyleOf('session:' + session.id),
+          iconColor: rowIconColorOf('session:' + session.id),
           sessionActions,
           leadingSeats,
           useContextMenu,
@@ -7154,6 +7211,7 @@ window.__ModuleLoader__.load({
             onStart: () => adoptWorktree(wt),
             subLabel: wt.path,
             custStyle: wtCustStyle,
+            iconColor: rowIconColorOf(key),
             iconMode: (wtEntry || {}).icon || 'solid',
             // Worktree rows use the LOCAL right-click menu (customize
             // appearance), so the official shared-menu hooks are deliberately
@@ -7242,6 +7300,7 @@ window.__ModuleLoader__.load({
           dropInto: wsRootDropActive(workspace.workspaceId) || wsGroupIntoActive(workspace.workspaceId),
           dragEvents: workspaceDragEvents(workspace),
           custStyle: rowStyleOf('workspace:' + workspace.workspaceId),
+          iconColor: rowIconColorOf('workspace:' + workspace.workspaceId),
           iconMode: (styleEntry('workspace:' + workspace.workspaceId) || {}).icon || 'solid',
           // Shipped sidebar parity: the row's new-session affordance names the
           // current binding (Tooltip shortcutKeys upstream, native title here).
@@ -7339,6 +7398,7 @@ window.__ModuleLoader__.load({
           dropSlot: wsFolderSlotOf(idPath),
           dragEvents: folderDropEvents(idPath, node.path, node),
           custStyle: rowStyleOf('group:' + idPath),
+          iconColor: rowIconColorOf('group:' + idPath),
           iconMode: (styleEntry('group:' + idPath) || {}).icon || 'solid',
           pulse: expanded ? null : folderPulseOf(node),
           active: pathHoldsCurrent(currentWsPath, node.path) || nodeHoldsCurrent(node),
