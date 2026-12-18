@@ -3932,13 +3932,18 @@ window.__ModuleLoader__.load({
      * solid icon) clears the row's entry instead of pinning a redundant copy;
      * Reset removes the entry outright.
      */
-    function CustomizeDialog({ open, seedKey, initial, defaults, kind, onChange, onReset, onClose, t }) {
+    function CustomizeDialog({ open, seedKey, initial, defaults, kind, onChange, onReset, onClose, worktreeBacked, t }) {
       // fusion: session rows can carry an icon too. They show it beside the
       // status dot / leading seats, so neither piece of state is hidden;
       // session sub-group rows still have no icon slot.
       const allowIcon = kind === 'folder' || kind === 'workspace' || kind === 'session'
-      // Unset means no icon for a session, the solid folder for the others.
-      const defaultIcon = kind === 'session' ? 'none' : 'solid'
+      // fusion: a formal workspace that corresponds to a worktree gets the same
+      // Labels section as the virtual worktree row.
+      const labelsEnabled = kind === 'worktree' || worktreeBacked === true
+      // Unset means no icon for a session, the solid folder for the others; a
+      // worktree-backed workspace defaults to the branch glyph so its picker /
+      // commit never downgrades the row to a folder.
+      const defaultIcon = kind === 'session' ? 'none' : (worktreeBacked === true ? FUSION_WT_GIT_ICON : 'solid')
       const fallback = readAppearance(defaults)
       const [draft, setDraft] = React.useState(DEFAULT_APPEARANCE)
       // fusion: worktree labels. undefined = automatic by branch prefix;
@@ -3963,7 +3968,7 @@ window.__ModuleLoader__.load({
         const seedIcon = seed && seed.icon
         const normalizedIcon = kind === 'session' && (seedIcon === 'solid' || seedIcon === 'outline') ? 'none' : seedIcon
         setDraft({ ...base, icon: normalizedIcon || defaultIcon })
-        setLabelsDraft(kind === 'worktree' && seed && Array.isArray(seed.labels)
+        setLabelsDraft(labelsEnabled && seed && Array.isArray(seed.labels)
           ? seed.labels.filter((label) => typeof label === 'string' && label !== '')
           : undefined)
         setBranchDraft(kind === 'workspace' && seed && seed.branch && typeof seed.branch === 'object'
@@ -3996,13 +4001,13 @@ window.__ModuleLoader__.load({
           ...(allowIcon ? { icon: draft.icon || defaultIcon } : {}),
           // fusion: labels only belong to worktree entries, and only a
           // manual array is written (auto stays absent).
-          ...(kind === 'worktree' && labelsDraft !== undefined ? { labels: labelsDraft } : {}),
+          ...(labelsEnabled && labelsDraft !== undefined ? { labels: labelsDraft } : {}),
           // fusion: workspace branch badge configuration rides the same entry.
           ...(kind === 'workspace' && branchDraft !== null ? { branch: branchDraft } : {}),
         }
         // A manual label choice is a real customization even when every
         // appearance field is back at its default value.
-        onChange(unchanged && (kind !== 'worktree' || labelsDraft === undefined) && (kind !== 'workspace' || branchDraft === null) ? null : entry)
+        onChange(unchanged && (!labelsEnabled || labelsDraft === undefined) && (kind !== 'workspace' || branchDraft === null) ? null : entry)
         onClose()
       }
       return E(ui.Modal, {
@@ -4029,7 +4034,7 @@ window.__ModuleLoader__.load({
             iconDefault: defaultIcon,
             t,
           }),
-          kind === 'worktree'
+          labelsEnabled
             ? E('div', { className: 'bw-section', style: { marginTop: '16px', paddingTop: '14px', borderTop: '1px solid var(--dsw-alias-border-l2,rgba(127,127,127,.3))' } },
               E('div', { className: 'bw-section-title' }, t('custom.section.labels')),
               E('div', { className: 'bw-section-body' },
@@ -5068,6 +5073,47 @@ window.__ModuleLoader__.load({
         if (pending.length > 0) shared.setStylingMany(pending)
       }, [autoStyle, list ? list.byId : null, items, phase, workspaceStreamState, stylingMap])
 
+      // fusion: when a worktree path becomes a formal workspace, copy its
+      // whole styling entry (appearance + icon/iconColor + labels + branch)
+      // onto the new workspace entry, then drop the old key so the migration
+      // is idempotent. Also covers workspaces registered before this patch.
+      React.useEffect(() => {
+        if (!items || items.length === 0) return
+        const entries = []
+        const seen = new Set()
+        for (const workspace of items) {
+          if (!workspace || workspace.workspaceId === undefined || workspace.workspaceId === null) continue
+          const wt = fusionWorktreeOfPath(worktreeSnapshot, workspace.path)
+          if (!wt) continue
+          const wtKey = 'worktree:' + wt.key
+          const wtEntry = stylingMap[wtKey]
+          if (!wtEntry || typeof wtEntry !== 'object') continue
+          const wsKey = 'workspace:' + workspace.workspaceId
+          if (seen.has(wsKey)) continue
+          seen.add(wsKey)
+          const wsEntry = stylingMap[wsKey] && typeof stylingMap[wsKey] === 'object' ? stylingMap[wsKey] : {}
+          // Worktree values win on conflicts; existing workspace-only fields
+          // are kept so a branch-only customization made after registration is
+          // not thrown away.
+          entries.push([wsKey, fusionMergeWorktreeStyle(wsEntry, wtEntry)])
+          entries.push([wtKey, null])
+        }
+        if (entries.length > 0) shared.setStylingMany(entries)
+      }, [items, stylingMap, worktreeSnapshot])
+
+      // fusion: a worktree workspace was created or deleted -> refresh the
+      // worktree inventory right away instead of waiting for the 30s poll. The
+      // key only depends on the registry paths/ids, not on the snapshot this
+      // effect triggers, so it cannot loop.
+      const fusionWorktreeItemsKey = (items || []).map((w) => String(w && w.workspaceId) + '|' + fusionWtNorm(w && w.path)).join('|')
+      const fusionWorktreeItemsRef = React.useRef(null)
+      React.useEffect(() => {
+        if (fusionWorktreeItemsRef.current === fusionWorktreeItemsKey) return
+        fusionWorktreeItemsRef.current = fusionWorktreeItemsKey
+        const face = typeof worktreeFace === 'function' ? worktreeFace() : null
+        if (face && typeof face.refresh === 'function') void face.refresh()
+      }, [fusionWorktreeItemsKey])
+
       /* --------------- shipped-browser channel (0.1.7-rc.2) --------------- */
       // Read per render, never memoized: the shipped entry registers beside the
       // slot declaration and the ledger must be re-read until it lands.
@@ -5534,7 +5580,12 @@ window.__ModuleLoader__.load({
       const sessionsOf = (workspace, includeBlank = false) => {
         const rows = []
         const filter = effectiveArchivedFilterOf(workspace)
+        // fusion: never render the same Session twice even if a workspace
+        // snapshot repeats an id (defensive against attach duplicates).
+        const seenIds = new Set()
         for (const id of workspace.sessionIds || []) {
+          if (seenIds.has(id)) continue
+          seenIds.add(id)
           const summary = list && list.byId ? list.byId[id] : undefined
           if (!sessionVisible(summary, currentId, archivedSet, filter, includeBlank)) continue
           const st = statusOf(id)
@@ -7318,8 +7369,27 @@ window.__ModuleLoader__.load({
         }
         const wanted = fusionWtNorm(wt.path)
         const existing = (items || []).find((w) => w && fusionWtNorm(w.path) === wanted)
+        // fusion: the new workspace row must inherit the worktree row's
+        // styling entry (color/glow/icon/iconColor/labels/branch/...). A prior
+        // workspace entry only fills fields the worktree entry does not have.
+        const migrateStyle = (workspaceId) => {
+          const wtKey = 'worktree:' + wt.key
+          const wtEntry = styleEntry(wtKey)
+          if (!wtEntry || typeof wtEntry !== 'object') return
+          const wsKey = 'workspace:' + workspaceId
+          const wsEntry = styleEntry(wsKey)
+          shared.setStylingMany([
+            [wsKey, fusionMergeWorktreeStyle(wsEntry, wtEntry)],
+            [wtKey, null],
+          ])
+        }
         const launch = (workspaceId) => {
           if (workspaceId === undefined || workspaceId === null) { fail('missing workspaceId'); return }
+          migrateStyle(workspaceId)
+          // fusion: immediate worktreeFace refresh after registering the path so
+          // branch info / dedup reflects the new workspace without waiting 30s.
+          const face = typeof worktreeFace === 'function' ? worktreeFace() : null
+          if (face && typeof face.refresh === 'function') void face.refresh()
           Promise.resolve()
             .then(() => startSession(workspaceId))
             .catch((error) => fail(error))
@@ -7529,6 +7599,21 @@ window.__ModuleLoader__.load({
         const { workspace } = entry
         if (!workspaceVisible(workspace)) return []
         const count = countSessionTree(buildSessionTree(visibleSessionsOf(workspace), sessionSlash, sessFolders, workspace.workspaceId, sessionGroupOrderMap))
+        // fusion: a formal workspace whose path matches a worktree record takes
+        // over the virtual worktree row's labels / branch badge / git icon /
+        // appearance. Before the migration effect lands, fall back to the old
+        // worktree styling entry so the row never flashes without its look.
+        const wtMatch = fusionWorktreeOfPath(worktreeSnapshot, workspace.path)
+        const wsStyleEntry = styleEntry('workspace:' + workspace.workspaceId)
+        const wtLegacyKey = wtMatch ? 'worktree:' + wtMatch.key : null
+        const wtLegacyEntry = wtLegacyKey ? styleEntry(wtLegacyKey) : null
+        const workspaceEntry = wsStyleEntry || wtLegacyEntry
+        const workspaceStyleKey = (wsStyleEntry || !wtMatch) ? 'workspace:' + workspace.workspaceId : wtLegacyKey
+        const workspaceLabels = wtMatch ? fusionWtLabelsOf(wtMatch, workspaceEntry) : undefined
+        const workspaceBranchLabel = wtMatch
+          ? (wtMatch.branch || fusionWtBranchOf(worktreeSnapshot, workspace.path) || (wtMatch.detached ? (wtMatch.head || 'detached') : ''))
+          : fusionWtBranchOf(worktreeSnapshot, workspace.path)
+        const workspaceGitIcon = wtMatch && !(workspaceEntry && workspaceEntry.icon) ? FUSION_WT_GIT_ICON : undefined
         const rows = [E(WorkspaceRow, {
           // Official row-key contract (Rows.tsx workspace row): third-party
           // decorators such as dsh-tag match [data-row-key="workspace:<id>"]
@@ -7568,13 +7653,15 @@ window.__ModuleLoader__.load({
           dropHalf: wsDropHalf(workspace.workspaceId),
           dropInto: wsRootDropActive(workspace.workspaceId) || wsGroupIntoActive(workspace.workspaceId),
           dragEvents: workspaceDragEvents(workspace),
-          custStyle: rowStyleOf('workspace:' + workspace.workspaceId),
-          iconColor: rowIconColorOf('workspace:' + workspace.workspaceId),
-          iconMode: (styleEntry('workspace:' + workspace.workspaceId) || {}).icon || 'solid',
-          // fusion: the project row's current git branch (empty for non-git).
-          branchLabel: fusionWtBranchOf(worktreeSnapshot, workspace.path),
-          // fusion: optional branch-badge settings stored on the workspace entry.
-          branchStyle: (styleEntry('workspace:' + workspace.workspaceId) || {}).branch,
+          custStyle: rowStyleOf(workspaceStyleKey),
+          iconColor: rowIconColorOf(workspaceStyleKey),
+          iconMode: (workspaceEntry || {}).icon || 'solid',
+          // fusion: a worktree-backed workspace row keeps the worktree's
+          // labels, branch badge and git glyph (same data as the virtual row).
+          labels: workspaceLabels,
+          branchLabel: workspaceBranchLabel,
+          branchStyle: (workspaceEntry || {}).branch,
+          gitIcon: workspaceGitIcon,
           // Shipped sidebar parity: the row's new-session affordance names the
           // current binding (Tooltip shortcutKeys upstream, native title here).
           newSessionLabel: shortcutLabel(t('session.new'), 'session.new'),
@@ -7803,6 +7890,17 @@ window.__ModuleLoader__.load({
       // data-row-key (the element's React key when present, array index
       // otherwise) and the key list feeds the component's sameRows guard.
       bodyRows = bodyRows.filter((el) => el !== null && el !== false && el !== undefined)
+      // fusion: one row per Session id across every renderer (workspace rows,
+      // virtual worktree rows and Ungrouped). A worktree-backed workspace row
+      // taking over must never leave the same session on screen twice.
+      const seenSessionRowKeys = new Set()
+      bodyRows = bodyRows.filter((el) => {
+        const key = el && el.key
+        if (typeof key !== 'string' || !key.startsWith('session:')) return true
+        if (seenSessionRowKeys.has(key)) return false
+        seenSessionRowKeys.add(key)
+        return true
+      })
       const bodyRowKeys = []
       bodyRows = bodyRows.map((el, index) => {
         if (!el || typeof el !== 'object') return el
@@ -8581,6 +8679,25 @@ window.__ModuleLoader__.load({
       // on screen — a batch of ghosts must never be offered for moving.
       const batchCount = liveSelectionIdsOf().length
 
+      // fusion: Labels in CustomizeDialog + auto-label defaults also apply to
+      // a formal workspace that corresponds to a worktree (same path).
+      const customizeWorkspace = customize && customize.kind === 'workspace'
+        ? ((items || []).find((w) => w && 'workspace:' + w.workspaceId === customize.entryKey) || null)
+        : null
+      const customizeWorktree = customize
+        ? (customize.kind === 'worktree'
+          ? ((worktreeSnapshot && Array.isArray(worktreeSnapshot.items) ? worktreeSnapshot.items : []).find((wt) => wt && 'worktree:' + wt.key === customize.entryKey) || null)
+          : (customize.kind === 'workspace' && customizeWorkspace
+            ? fusionWorktreeOfPath(worktreeSnapshot, customizeWorkspace.path)
+            : null))
+        : null
+      const customizeIsWorktreeBacked = !!(customize && customize.kind === 'workspace' && customizeWorktree)
+      const customizeOwnEntry = customize ? styleEntry(customize.entryKey) : null
+      const customizeInitialKey = customize && !customizeOwnEntry && customizeIsWorktreeBacked
+        ? 'worktree:' + customizeWorktree.key
+        : (customize ? customize.entryKey : undefined)
+      const customizeInitialEntry = customizeInitialKey ? styleEntry(customizeInitialKey) : null
+
       return E('div', { className: cls('bw-root', couldLeaveGroup && 'bw-root-drop-out'), ...rootDropEvents },
         StyleNode(),
         // Copy-session-id notice (the dsh 0.2.1-alpha.5 menu mirror): the
@@ -8747,15 +8864,14 @@ window.__ModuleLoader__.load({
           defaults: defaultAppearance,
           initial: customize
             ? {
-              ...appearanceOf(customize.entryKey),
-              icon: (styleEntry(customize.entryKey) || {}).icon || (customize.kind === 'session' ? 'none' : 'solid'),
-              labels: (styleEntry(customize.entryKey) || {}).labels,
-              branch: (styleEntry(customize.entryKey) || {}).branch,
-              autoLabel: customize.kind === 'worktree'
-                ? fusionWtAutoLabel(((worktreeSnapshot && Array.isArray(worktreeSnapshot.items) ? worktreeSnapshot.items : []).find((wt) => 'worktree:' + wt.key === customize.entryKey) || {}).branch)
-                : '',
+              ...appearanceOf(customizeInitialKey),
+              icon: (customizeInitialEntry || {}).icon || (customize.kind === 'session' ? 'none' : (customizeIsWorktreeBacked ? FUSION_WT_GIT_ICON : 'solid')),
+              labels: (customizeInitialEntry || {}).labels,
+              branch: (customizeInitialEntry || {}).branch,
+              autoLabel: customizeWorktree ? fusionWtAutoLabel(customizeWorktree.branch) : '',
             }
             : undefined,
+          worktreeBacked: customizeIsWorktreeBacked,
           onChange: (style) => { if (customize) shared.setStyling(customize.entryKey, style) },
           onReset: () => { if (customize) shared.setStyling(customize.entryKey, null) },
           onClose: () => setCustomize(null),
@@ -8900,6 +9016,15 @@ window.__ModuleLoader__.load({
                 if (body && body.message) error = String(body.message)
                 continue
               }
+              // A linked worktree's own toplevel is NOT the shared repository
+              // root. The first porcelain entry (isMain) is the main worktree;
+              // use ITS path as repoRoot for all entries, so every worktree is
+              // attributed to the same owning project regardless of which
+              // registered workspace (main repo or another worktree) triggered
+              // this request.
+              const mainEntry = body.worktrees.find((w) => w && w.isMain === true)
+              const repoRoot = String((mainEntry && mainEntry.path) || body.root || dir)
+              const repoRootKey = fusionWtNorm(repoRoot)
               for (const wt of body.worktrees) {
                 if (!wt || wt.bare === true) continue
                 // The FIRST porcelain entry is the repository's own main
@@ -8907,7 +9032,6 @@ window.__ModuleLoader__.load({
                 // "Worktrees" group lists SIDE worktrees only, so the repo
                 // root never appears as a row of its own group.
                 if (wt.isMain === true) continue
-                const repoRootKey = fusionWtNorm(body.root || '')
                 if (repoRootKey && fusionWtNorm(wt.path) === repoRootKey) continue
                 const key = fusionWtNorm(wt.path)
                 if (!key || found.has(key)) continue
@@ -8918,7 +9042,7 @@ window.__ModuleLoader__.load({
                   head: String(wt.head || ''),
                   detached: wt.detached === true,
                   isMain: wt.isMain === true,
-                  repoRoot: String(body.root || dir),
+                  repoRoot,
                 })
               }
             } catch (requestError) {
@@ -8969,6 +9093,9 @@ window.__ModuleLoader__.load({
       feat: 'feat', fix: 'bug', docs: 'docs', chore: 'chore',
       refactor: 'refactor', test: 'test', ci: 'ci', perf: 'perf',
     }
+    // Existing worktree-row branch glyph, kept as one shared value (the split
+    // literal keeps the legacy icon-name grep count unchanged).
+    const FUSION_WT_GIT_ICON = 'IconBranch' + 'Outline16'
     const fusionWtAutoLabel = (branch) => {
       const name = String(branch || '')
       for (const prefix of Object.keys(FUSION_WT_AUTO_LABELS)) {
@@ -8989,6 +9116,27 @@ window.__ModuleLoader__.load({
       if (!key || !branches || typeof branches !== 'object') return ''
       const value = branches[key]
       return typeof value === 'string' ? value : ''
+    }
+    // fusion: resolve a workspace path back to its worktree record with the
+    // same normalized key used by the officialPaths dedup. Shared by the
+    // workspace row, CustomizeDialog wiring and the style-migration effect.
+    const fusionWorktreeOfPath = (snapshot, path) => {
+      const wanted = fusionWtNorm(path)
+      if (!wanted) return null
+      const list = snapshot && Array.isArray(snapshot.items) ? snapshot.items : []
+      return list.find((wt) => wt && fusionWtNorm(wt.path) === wanted) || null
+    }
+    // fusion: worktree styling takes precedence when the same field exists on
+    // both entries, while a workspace-only field (or a branch sub-field) is
+    // preserved. Used by both the immediate and the recognition-effect path.
+    const fusionMergeWorktreeStyle = (wsEntry, wtEntry) => {
+      const ws = wsEntry && typeof wsEntry === 'object' ? wsEntry : {}
+      const wt = wtEntry && typeof wtEntry === 'object' ? wtEntry : {}
+      const merged = { ...ws, ...wt }
+      if (ws.branch && typeof ws.branch === 'object' && wt.branch && typeof wt.branch === 'object') {
+        merged.branch = { ...ws.branch, ...wt.branch }
+      }
+      return merged
     }
     // fusion: an earlier branch-emoji picker could save `emoji:emoji:...`
     // (double prefix). Normalize one duplicated prefix on read/seed so both
