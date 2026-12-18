@@ -1298,6 +1298,16 @@ APPEARANCE_LOCALE_PATCHES = [
         "      'wt.session.createFailed': 'Could not create a session in this worktree: {detail}',\n",
         "en branch badge + session error",
     ),
+    (
+        "      'ws.delete.body': '仅移除工作区登记,目录和会话记录都会保留。确定删除「{name}」?',\n",
+        "      'ws.delete.body': '仅移除工作区登记，目录和会话日志都会保留；该工作区下的会话会一并归档，不再显示在列表中。确定删除「{name}」?',\n",
+        "zh workspace delete copy (archive sessions)",
+    ),
+    (
+        "      'ws.delete.body': 'Only the workspace registration is removed; the directory and session logs remain. Delete \"{name}\"?',\n",
+        "      'ws.delete.body': 'Only the workspace registration is removed; the directory and session logs remain. Its sessions will be archived and hidden from the lists. Delete \"{name}\"?',\n",
+        "en workspace delete copy (archive sessions)",
+    ),
 ]
 
 
@@ -2148,6 +2158,45 @@ WORKTREE_WORKSPACE_PATCHES = [
         "      })\n"
         "      const bodyRowKeys = []\n",
         "dedupe final session rows by key",
+    ),
+    (
+        "      const submitWorkspaceDelete = (workspace) => {\n"
+        "        Promise.resolve()\n"
+        "          .then(() => deleteWorkspace(workspace.workspaceId))\n"
+        "          .then(() => { settleWorkspaceRequest(); setDialog(null) })\n"
+        "          .catch(fail)\n"
+        "      }\n",
+        "      const submitWorkspaceDelete = (workspace) => {\n"
+        "        // fusion: the official client has no delete-session API. Deleting a\n"
+        "        // workspace archives every session belonging to it first (stopActivity),\n"
+        "        // matching the user-chosen 'delete all sessions' intent. A failed\n"
+        "        // archive is only a warning and never blocks the workspace delete.\n"
+        "        const latest = (items || []).find((w) => w && w.workspaceId === workspace.workspaceId) || workspace\n"
+        "        const wantedPath = fusionWtNorm(workspace.path || latest.path)\n"
+        "        const archiveIds = new Set()\n"
+        "        for (const id of workspace.sessionIds || []) archiveIds.add(id)\n"
+        "        for (const id of latest.sessionIds || []) archiveIds.add(id)\n"
+        "        if (wantedPath && list && list.byId) {\n"
+        "          for (const id of Object.keys(list.byId)) {\n"
+        "            if (fusionWtNorm(sessionDirectoryOf(list, id)) === wantedPath) archiveIds.add(id)\n"
+        "          }\n"
+        "        }\n"
+        "        const archiveOne = (id) => {\n"
+        "          if (typeof archiveSession !== 'function') {\n"
+        "            console.warn('[dsh-workspace-fusion] workspace delete: archiveSession unavailable', id)\n"
+        "            return Promise.resolve()\n"
+        "          }\n"
+        "          return Promise.resolve()\n"
+        "            .then(() => archiveSession(id, { stopActivity: true }))\n"
+        "            .catch((reason) => { console.warn('[dsh-workspace-fusion] workspace delete: archive failed', id, reason) })\n"
+        "        }\n"
+        "        Promise.resolve()\n"
+        "          .then(() => Promise.allSettled([...archiveIds].map(archiveOne)))\n"
+        "          .then(() => deleteWorkspace(workspace.workspaceId))\n"
+        "          .then(() => { settleWorkspaceRequest(); setDialog(null) })\n"
+        "          .catch(fail)\n"
+        "      }\n",
+        "archive workspace sessions on workspace delete",
     ),
 ]
 

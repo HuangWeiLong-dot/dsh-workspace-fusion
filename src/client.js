@@ -7103,7 +7103,31 @@ window.__ModuleLoader__.load({
       }
 
       const submitWorkspaceDelete = (workspace) => {
+        // fusion: the official client has no delete-session API. Deleting a
+        // workspace archives every session belonging to it first (stopActivity),
+        // matching the user-chosen 'delete all sessions' intent. A failed
+        // archive is only a warning and never blocks the workspace delete.
+        const latest = (items || []).find((w) => w && w.workspaceId === workspace.workspaceId) || workspace
+        const wantedPath = fusionWtNorm(workspace.path || latest.path)
+        const archiveIds = new Set()
+        for (const id of workspace.sessionIds || []) archiveIds.add(id)
+        for (const id of latest.sessionIds || []) archiveIds.add(id)
+        if (wantedPath && list && list.byId) {
+          for (const id of Object.keys(list.byId)) {
+            if (fusionWtNorm(sessionDirectoryOf(list, id)) === wantedPath) archiveIds.add(id)
+          }
+        }
+        const archiveOne = (id) => {
+          if (typeof archiveSession !== 'function') {
+            console.warn('[dsh-workspace-fusion] workspace delete: archiveSession unavailable', id)
+            return Promise.resolve()
+          }
+          return Promise.resolve()
+            .then(() => archiveSession(id, { stopActivity: true }))
+            .catch((reason) => { console.warn('[dsh-workspace-fusion] workspace delete: archive failed', id, reason) })
+        }
         Promise.resolve()
+          .then(() => Promise.allSettled([...archiveIds].map(archiveOne)))
           .then(() => deleteWorkspace(workspace.workspaceId))
           .then(() => { settleWorkspaceRequest(); setDialog(null) })
           .catch(fail)
