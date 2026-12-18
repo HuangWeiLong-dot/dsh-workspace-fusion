@@ -2198,6 +2198,14 @@ WORKTREE_WORKSPACE_PATCHES = [
         "      }\n",
         "archive workspace sessions on workspace delete",
     ),
+    (
+        "        const sessionRows = renderSessionTree(workspace, depth)\n",
+        "        // fusion: session rows sit one level deeper than their workspace row,\n"
+        "        // matching the worktree-expanded session indent. Session groups then\n"
+        "        // land at depth+2 and their sessions one level inside the group.\n"
+        "        const sessionRows = renderSessionTree(workspace, depth + 1)\n",
+        "indent workspace sessions one level",
+    ),
 ]
 
 

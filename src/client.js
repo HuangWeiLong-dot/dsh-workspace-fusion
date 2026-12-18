@@ -7704,7 +7704,10 @@ window.__ModuleLoader__.load({
           : []
         // Sessions sit in their workspace's folder column; session groups add
         // one level and their sessions keep a title cell under the header.
-        const sessionRows = renderSessionTree(workspace, depth)
+        // fusion: session rows sit one level deeper than their workspace row,
+        // matching the worktree-expanded session indent. Session groups then
+        // land at depth+2 and their sessions one level inside the group.
+        const sessionRows = renderSessionTree(workspace, depth + 1)
         if (sessionPosition === 'after') {
           rows.push(...nestedRows)
           rows.push(...sessionRows)
