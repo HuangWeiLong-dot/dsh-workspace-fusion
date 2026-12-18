@@ -4599,7 +4599,6 @@ window.__ModuleLoader__.load({
       // fusion: subscribe to the worktree inventory. These hooks sit above the
       // constant injected-hook gate below, so the hook count never varies.
       const worktreeSnapshot = useObservableSnapshot(typeof worktreeFace === 'function' ? worktreeFace() : null) || FUSION_EMPTY_WT
-      const [worktreeExpanded, setWorktreeExpanded] = React.useState(true)
       const [worktreeDetailKey, setWorktreeDetailKey] = React.useState(null)
 
       if (typeof useWorkspaces !== 'function' || typeof useSessions !== 'function') {
@@ -5208,6 +5207,8 @@ window.__ModuleLoader__.load({
         if (kind === 'folder' || kind === 'sgroup') return 'group:' + (payload.groupId || payload.id || payload.idPath || payload.path)
         if (kind === 'workspace') return 'workspace:' + payload.workspaceId
         if (kind === 'session') return 'session:' + payload.id
+        // fusion: worktree rows carry their own appearance key.
+        if (kind === 'worktree') return 'worktree:' + payload.key
         return String(kind)
       }
 
@@ -7027,6 +7028,176 @@ window.__ModuleLoader__.load({
         })
       }
 
+
+      /* ---- fusion: native git worktrees, nested under their project ---- */
+      // Adopting a worktree registers it as an official workspace and opens a
+      // session there — the same adopt-then-startSession sequence the picker
+      // uses (see adoptPath). The inventory then refreshes so the virtual row
+      // disappears and the real workspace row takes over (dedup).
+      const adoptWorktree = (wt) => {
+        const existing = (items || []).find((w) => fusionWtNorm(w && w.path) === fusionWtNorm(wt.path))
+        const openWorkspaceSession = (id) => {
+          if (id !== undefined && id !== null && typeof startSession === 'function') startSession(id)
+        }
+        if (existing) { openWorkspaceSession(existing.workspaceId); return }
+        Promise.resolve()
+          .then(() => createWorkspace({ path: wt.path }))
+          .then((workspace) => {
+            if (!workspace) return
+            const id = workspace.workspaceId !== undefined ? workspace.workspaceId : (workspace.workspace && workspace.workspace.workspaceId)
+            openWorkspaceSession(id)
+            const face = typeof worktreeFace === 'function' ? worktreeFace() : null
+            if (face && typeof face.refresh === 'function') void face.refresh()
+          })
+          .catch((error) => console.warn('[dsh-workspace-fusion] worktree adopt failed', error))
+      }
+      // One unified default colour for EVERY worktree row, so a worktree never
+      // reads as a plain workspace. It is applied ONLY when the user has not
+      // configured a colour for that row (see renderWorktreeRowsFor), so an
+      // explicit per-row colour always wins.
+      const FUSION_WT_DEFAULT_COLOR = 'var(--dsw-alias-brand-primary, #5b8def)'
+      // worktree -> owning project. A registered workspace whose path lies
+      // INSIDE the worktree's repoRoot (equality counts) owns it; with several
+      // registered workspaces in one repo the LONGEST path wins, so the row
+      // hangs under the most specific project and never under two at once.
+      const fusionWtParentOf = (wt) => {
+        const root = fusionWtNorm(wt && wt.repoRoot)
+        if (!root) return null
+        let best = null
+        let bestLength = -1
+        for (const candidate of items || []) {
+          const path = fusionWtNorm(candidate && candidate.path)
+          if (!path) continue
+          if (path !== root && !path.startsWith(root.endsWith('/') ? root : root + '/')) continue
+          if (path.length > bestLength) { best = candidate; bestLength = path.length }
+        }
+        return best
+      }
+      // workspaceId -> its worktrees. Built once per render; a worktree whose
+      // repo has no registered workspace is DROPPED (it has no project row to
+      // hang under and must not fall back to a root-level group). Paths already
+      // registered as official workspaces stay deduped away.
+      let fusionWtByWorkspaceCache = null
+      const fusionWorktreesByWorkspace = () => {
+        if (fusionWtByWorkspaceCache) return fusionWtByWorkspaceCache
+        const map = new Map()
+        const snap = worktreeSnapshot
+        const wtItems = snap && Array.isArray(snap.items) ? snap.items : []
+        if (wtItems.length > 0) {
+          const officialPaths = new Set((items || []).map((w) => fusionWtNorm(w && w.path)).filter(Boolean))
+          for (const wt of wtItems) {
+            if (!wt || officialPaths.has(fusionWtNorm(wt.path))) continue
+            const parent = fusionWtParentOf(wt)
+            if (!parent || parent.workspaceId === undefined || parent.workspaceId === null) continue
+            const id = String(parent.workspaceId)
+            if (!map.has(id)) map.set(id, [])
+            map.get(id).push(wt)
+          }
+        }
+        fusionWtByWorkspaceCache = map
+        return map
+      }
+      const renderWorktreeRowsFor = (workspace, depth) => {
+        const face = typeof worktreeFace === 'function' ? worktreeFace() : null
+        const owned = fusionWorktreesByWorkspace().get(String(workspace.workspaceId))
+        if (!owned || owned.length === 0) return []
+        const sessionIdsByPath = (path) => {
+          const out = []
+          const byId = list && list.byId ? list.byId : null
+          if (!byId) return out
+          const wanted = fusionWtNorm(path)
+          for (const id of Object.keys(byId)) {
+            const row = byId[id]
+            if (row && fusionWtNorm(row.cwd) === wanted) out.push(id)
+          }
+          return out
+        }
+        const rows = []
+        for (const wt of owned) {
+          const key = 'worktree:' + wt.key
+          const ids = sessionIdsByPath(wt.path)
+          let pulse = null
+          for (const id of ids) {
+            const state = relayStateOf(list.byId[id])
+            if (state && (!pulse || pulseRank(state) > pulseRank(pulse))) pulse = state
+          }
+          const label = wt.branch || (wt.detached ? (wt.head || 'detached') : basename(wt.path))
+          const virtual = {
+            workspaceId: key, title: label, leaf: label,
+            path: wt.path, sessionIds: ids,
+          }
+          const detailOpen = worktreeDetailKey === key
+          // The user's colour wins — per-row AND global. appearanceOf(key) is
+          // the MERGED appearance (settings-card global default overridden
+          // field by field by this row's own entry), which is exactly what
+          // rowStyleOf(key) paints; deciding on styleEntry(key) alone would let
+          // the worktree default colour overwrite a global default the user set
+          // in the settings card. The decision is taken on the MERGED
+          // appearance: any colour there means the user expressed an intent
+          // and the unified worktree colour stays out of it. An unchanged
+          // CustomizeDialog commit still writes null (no entry), so "never
+          // configured" keeps eating the worktree default colour.
+          const wtEntry = styleEntry(key)
+          const wtStyled = rowStyleOf(key) || {}
+          const wtMerged = appearanceOf(key)
+          const wtCustStyle = wtMerged && typeof wtMerged.color === 'string' && wtMerged.color !== ''
+            ? (Object.keys(wtStyled).length > 0 ? wtStyled : null)
+            : { ...wtStyled, color: FUSION_WT_DEFAULT_COLOR }
+          rows.push(E(WorkspaceRow, {
+            key,
+            workspace: virtual,
+            depth,
+            count: ids.length,
+            sessionsOpen: detailOpen,
+            currentInside: false,
+            onToggle: () => setWorktreeDetailKey(detailOpen ? null : key),
+            onStart: () => adoptWorktree(wt),
+            subLabel: wt.path,
+            custStyle: wtCustStyle,
+            iconMode: (wtEntry || {}).icon || 'solid',
+            // Worktree rows use the LOCAL right-click menu (customize
+            // appearance), so the official shared-menu hooks are deliberately
+            // not handed down: WorkspaceRow then falls back to its own
+            // onContextMenu trigger.
+            onContextMenu: (e) => openCtx('worktree', { key: wt.key, title: label, leaf: label, path: wt.path }, e),
+            // fusion: git-specific glyph so a worktree row never reads as a
+            // plain workspace row. Passed ONLY when the user has not picked
+            // an icon for this row, so better-workspace's per-row icon
+            // customisation keeps winning; the row falls back to the normal
+            // glyph when the host has no such icon.
+            gitIcon: (wtEntry || {}).icon ? undefined : 'IconBranchOutline16',
+            pulse,
+            newSessionLabel: t('session.new'),
+            t,
+            ot: officialT,
+          }))
+          if (detailOpen) {
+            rows.push(E('div', {
+              key: key + ':detail',
+              className: 'bw-row',
+              style: {
+                '--bw-indent': ((depth + 1) * 12) + 'px', display: 'flex', alignItems: 'center', gap: 8,
+                paddingTop: 2, paddingBottom: 2, opacity: .78,
+              },
+            },
+              E('span', {
+                style: { fontFamily: 'monospace', fontSize: 11, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1, minWidth: 0 },
+                title: wt.path,
+              }, wt.path),
+              E('span', { style: { fontSize: 11, opacity: .8 } }, wt.branch ? (wt.detached ? 'detached' : wt.branch) : (wt.head || '')),
+              E('button', {
+                type: 'button', className: 'bw-row-btn', title: '进入 worktree', 'aria-label': '进入 worktree',
+                onClick: () => adoptWorktree(wt),
+              }, '进入'),
+              E('button', {
+                type: 'button', className: 'bw-row-btn', title: '刷新 worktree 列表', 'aria-label': '刷新 worktree 列表',
+                onClick: () => { if (face && typeof face.refresh === 'function') void face.refresh() },
+              }, '\u21bb'),
+            ))
+          }
+        }
+        return rows
+      }
       const renderWorkspaceEntry = (entry, depth, pulse) => {
         const { workspace } = entry
         if (!workspaceVisible(workspace)) return []
@@ -7097,6 +7268,12 @@ window.__ModuleLoader__.load({
         } else {
           rows.push(...sessionRows)
           rows.push(...nestedRows)
+        }
+        // fusion: this project's git worktrees sit directly under its row,
+        // at the same indent level as its session rows, and follow the
+        // project row's own expansion state. Search views stay worktree-free.
+        if (!searching && sessionsOpenOf(workspace.workspaceId)) {
+          rows.push(...renderWorktreeRowsFor(workspace, depth + 1))
         }
         return rows
       }
@@ -7266,133 +7443,6 @@ window.__ModuleLoader__.load({
         }
         bodyRows.push(...renderUngroupedBlock())
       }
-
-      /* ------- fusion: native git worktree rows (virtual, deduped) ------ */
-      // Adopting a worktree registers it as an official workspace and opens a
-      // session there — the same adopt-then-startSession sequence the picker
-      // uses (see adoptPath). The inventory then refreshes so the virtual row
-      // disappears and the real workspace row takes over (dedup).
-      const adoptWorktree = (wt) => {
-        const existing = (items || []).find((w) => fusionWtNorm(w && w.path) === fusionWtNorm(wt.path))
-        const openWorkspaceSession = (id) => {
-          if (id !== undefined && id !== null && typeof startSession === 'function') startSession(id)
-        }
-        if (existing) { openWorkspaceSession(existing.workspaceId); return }
-        Promise.resolve()
-          .then(() => createWorkspace({ path: wt.path }))
-          .then((workspace) => {
-            if (!workspace) return
-            const id = workspace.workspaceId !== undefined ? workspace.workspaceId : (workspace.workspace && workspace.workspace.workspaceId)
-            openWorkspaceSession(id)
-            const face = typeof worktreeFace === 'function' ? worktreeFace() : null
-            if (face && typeof face.refresh === 'function') void face.refresh()
-          })
-          .catch((error) => console.warn('[dsh-workspace-fusion] worktree adopt failed', error))
-      }
-      const renderWorktreeRows = () => {
-        const face = typeof worktreeFace === 'function' ? worktreeFace() : null
-        const snap = worktreeSnapshot
-        const wtItems = snap && Array.isArray(snap.items) ? snap.items : []
-        if (wtItems.length === 0 && !(snap && snap.loading)) return []
-        const officialPaths = new Set((items || []).map((w) => fusionWtNorm(w && w.path)).filter(Boolean))
-        const visible = wtItems.filter((wt) => !officialPaths.has(fusionWtNorm(wt.path)))
-        if (visible.length === 0) return []
-        const groupKey = 'group:worktrees'
-        const groupOpen = searching ? true : worktreeExpanded
-        const sessionIdsByPath = (path) => {
-          const out = []
-          const byId = list && list.byId ? list.byId : null
-          if (!byId) return out
-          const wanted = fusionWtNorm(path)
-          for (const id of Object.keys(byId)) {
-            const row = byId[id]
-            if (row && fusionWtNorm(row.cwd) === wanted) out.push(id)
-          }
-          return out
-        }
-        const rows = [E(FolderRow, {
-          key: groupKey,
-          // FolderRow/countWorkspaces only read name/workspaces/folders: reuse
-          // the plain-folder row verbatim (chevron, icon, colour, glow, stroke).
-          node: { name: 'Worktrees', workspaces: visible, folders: [], idPath: groupKey, path: '', scope: '' },
-          depth: 0,
-          expanded: groupOpen,
-          onToggle: () => { if (!searching) setWorktreeExpanded(!worktreeExpanded) },
-          custStyle: rowStyleOf(groupKey),
-          iconMode: (styleEntry(groupKey) || {}).icon || 'solid',
-          t,
-        })]
-        if (!groupOpen) return rows
-        for (const wt of visible) {
-          const key = 'worktree:' + wt.key
-          const ids = sessionIdsByPath(wt.path)
-          let pulse = null
-          for (const id of ids) {
-            const state = relayStateOf(list.byId[id])
-            if (state && (!pulse || pulseRank(state) > pulseRank(pulse))) pulse = state
-          }
-          const label = wt.branch || (wt.detached ? (wt.head || 'detached') : basename(wt.path))
-          const virtual = {
-            workspaceId: key, title: label, leaf: label,
-            path: wt.path, sessionIds: ids,
-          }
-          const detailOpen = worktreeDetailKey === key
-          rows.push(E(WorkspaceRow, {
-            key,
-            workspace: virtual,
-            depth: 1,
-            count: ids.length,
-            sessionsOpen: detailOpen,
-            currentInside: false,
-            onToggle: () => setWorktreeDetailKey(detailOpen ? null : key),
-            onStart: () => adoptWorktree(wt),
-            subLabel: wt.path,
-            custStyle: rowStyleOf(key),
-            iconMode: (styleEntry(key) || {}).icon || 'solid',
-            // fusion: git-specific glyph so a worktree row never reads as a
-            // plain workspace row. Passed ONLY when the user has not picked
-            // an icon for this row, so better-workspace's per-row icon
-            // customisation keeps winning; the row falls back to the normal
-            // glyph when the host has no such icon.
-            gitIcon: (styleEntry(key) || {}).icon ? undefined : 'IconBranchOutline16',
-            pulse,
-            newSessionLabel: t('session.new'),
-            t,
-            ot: officialT,
-            useContextMenu,
-            useContextMenuOpener,
-            useContextMenuTarget,
-            renderFactorySlot,
-          }))
-          if (detailOpen) {
-            rows.push(E('div', {
-              key: key + ':detail',
-              className: 'bw-row',
-              style: {
-                '--bw-indent': '24px', display: 'flex', alignItems: 'center', gap: 8,
-                paddingTop: 2, paddingBottom: 2, opacity: .78,
-              },
-            },
-              E('span', {
-                style: { fontFamily: 'monospace', fontSize: 11, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1, minWidth: 0 },
-                title: wt.path,
-              }, wt.path),
-              E('span', { style: { fontSize: 11, opacity: .8 } }, wt.branch ? (wt.detached ? 'detached' : wt.branch) : (wt.head || '')),
-              E('button', {
-                type: 'button', className: 'bw-row-btn', title: '进入 worktree', 'aria-label': '进入 worktree',
-                onClick: () => adoptWorktree(wt),
-              }, '进入'),
-              E('button', {
-                type: 'button', className: 'bw-row-btn', title: '刷新 worktree 列表', 'aria-label': '刷新 worktree 列表',
-                onClick: () => { if (face && typeof face.refresh === 'function') void face.refresh() },
-              }, '\u21bb'),
-            ))
-          }
-        }
-        return rows
-      }
-      if (!searching) bodyRows.push(...renderWorktreeRows())
-
       const isEmpty = bodyRows.length === 0
       if (isEmpty) {
         // rc.2 names the archived-only state and offers the way back
@@ -7701,6 +7751,9 @@ window.__ModuleLoader__.load({
           // missing service never offers what it cannot do.
           ...(presetFace ? [{ id: 'ws-preset', label: t('menu.workspacePreset'), icon: icon('IconAgentPresetOutlineRegular', 16) }] : []),
         ]
+        if (ctx.kind === 'worktree') return [
+          customizeEntry,
+        ]
         if (ctx.kind === 'session') {
           // The shared builder owns the session list (see
           // sessionMenuEntriesFor): the ctx menu and any future surface share
@@ -7720,7 +7773,8 @@ window.__ModuleLoader__.load({
         if (current === null) return
         if (id === 'customize') {
           const payload = current.payload
-          const name = current.kind === 'workspace' ? (payload.title || payload.leaf)
+          const name = current.kind === 'worktree' ? (payload.title || payload.leaf)
+            : current.kind === 'workspace' ? (payload.title || payload.leaf)
             : (current.kind === 'session' ? payload.title : payload.name)
           setCustomize({ kind: current.kind, entryKey: keyOf(current.kind, payload), name })
           setCtx(null)
