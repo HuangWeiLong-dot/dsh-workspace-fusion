@@ -2,7 +2,7 @@
     "name":  "dsh-profile-web",
     "private":  true,
     "dependencies":  {
-                         "dsh-workspace-fusion":  "file:A:/GITHUB_MY_REP/AI Company/dsh-workspace-fusion"
+                         "dsh-workspace-fusion":  "file:A:/GITHUB_MY_REP/Plugins/dsh-workspace-fusion"
                      },
     "dsh":  {
                 "profile":  {

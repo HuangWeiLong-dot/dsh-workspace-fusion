@@ -1,7 +1,8 @@
+> 路径说明：本文档原工作目录 `A:\GITHUB_MY_REP\AI Company\` 已迁移至 `A:\GITHUB_MY_REP\Plugins\`。文内路径已统一更新为新位置。
 # dsh-workspace-fusion 代码评审（REVIEW）
 
 > 评审角色：code-reviewer-1（独立于 Planner 的代码评审）｜评审时间：2026-12-18（Asia/Shanghai）｜环境：Windows，Node v26.13.1，Python 3.14.0
-> 评审对象：`A:\GITHUB_MY_REP\AI Company\dsh-workspace-fusion`（参考：`_ref/better-workspace` 0.51.4、`_ref/coding-workspace/package` 0.10.1）
+> 评审对象：`A:\GITHUB_MY_REP\Plugins\dsh-workspace-fusion`（参考：`_ref/better-workspace` 0.51.4、`_ref/coding-workspace/package` 0.10.1）
 > 约束：未修改交付包任何文件；`py_compile` 生成的 `__pycache__/` 已立即删除，包目录与评审前一致。
 
 ## 0. 结论（TL;DR）
@@ -27,7 +28,7 @@
 
 ## 1. 实测记录（在本机重新执行，不是引用 Planner 的结论）
 
-环境：`node v26.13.1`，`Python 3.14.0`，工作目录 `A:\GITHUB_MY_REP\AI Company\dsh-workspace-fusion`。
+环境：`node v26.13.1`，`Python 3.14.0`，工作目录 `A:\GITHUB_MY_REP\Plugins\dsh-workspace-fusion`。
 
 ### 1.1 交付包自带检查
 

@@ -1,9 +1,10 @@
+> 路径说明：本文档原工作目录 `A:\GITHUB_MY_REP\AI Company\` 已迁移至 `A:\GITHUB_MY_REP\Plugins\`。文内路径已统一更新为新位置。
 # FIX-LOAD — dsh-workspace-fusion 加载失败诊断与修复
 
 - 日期：2026-12-18 14:05 +08:00 (Asia/Shanghai)
 - 执行角色：Implementer（DevOps Automator）
 - 目标 profile：`C:\Users\LongGe\.dsh\profiles\desktop`
-- 插件包：`A:\GITHUB_MY_REP\AI Company\dsh-workspace-fusion`
+- 插件包：`A:\GITHUB_MY_REP\Plugins\dsh-workspace-fusion`
 - 运行 DSH 版本：**0.3.0-rc.4**（`cordis_inspect` → `Runtime.getVersion`）
 - **未重启 / 未关闭 DSH**。修复通过 DSH 自身的插件管理 enable 流程即时生效。
 

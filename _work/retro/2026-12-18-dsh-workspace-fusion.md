@@ -1,3 +1,4 @@
+> 路径说明：本文档原工作目录 `A:\GITHUB_MY_REP\AI Company\` 已迁移至 `A:\GITHUB_MY_REP\Plugins\`。文内路径已统一更新为新位置。
 # 错误台账 — dsh-workspace-fusion 项目（2026-12-18）
 
 > 这是「错误台账专用目录」的第一份记录，也是新 SOP 的首个实际案例。
@@ -56,7 +57,7 @@
 ## 4.6 关键发现（worktree 融合的真正阻塞点）
 - 用户反馈「融合在哪里、worktree 在哪」→ 排查出三层原因：
   1. fusion 左树起初根本没渲染 worktree（coding 的 ProjectTreeBrowser 被 `if(false)` 禁用）→ 已由 dev-worktree-1 补上 Worktrees 分组 + 虚拟工作区行。
-  2. 补上后仍为空 → 根因：桥接的 `rootsOf()` 只从**已注册工作区**推导 repo 根；当前工作区 `A:\GITHUB_MY_REP\AI Company` **不是 git 仓库**，而真仓库 `A:\GITHUB_MY_REP\InputA`（含 7 个 worktree）未注册为工作区 → roots 为空。
+  2. 补上后仍为空 → 根因：桥接的 `rootsOf()` 只从**已注册工作区**推导 repo 根；当前工作区 `A:\GITHUB_MY_REP\Plugins` **不是 git 仓库**，而真仓库 `A:\GITHUB_MY_REP\InputA`（含 7 个 worktree）未注册为工作区 → roots 为空。
   3. 结论：这是**设计局限**（数据源太窄），不是 bug。修法需扩展 repo 根来源（配置式根列表 / 父目录扫描 / 显式注册）。
 - 教训：功能验收不能只看「代码合并了」，要验证**真实数据源能命中**。下次派单须在任务书中明确写出「预期用户看到什么具体数据」。
 

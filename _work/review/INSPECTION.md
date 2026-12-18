@@ -1,7 +1,8 @@
+> 路径说明：本文档原工作目录 `A:\GITHUB_MY_REP\AI Company\` 已迁移至 `A:\GITHUB_MY_REP\Plugins\`。文内路径已统一更新为新位置。
 # `dsh-workspace-fusion` 验收报告（INSPECTION）
 
 - 角色：Inspector，独立于 Planner。时间：2026-12-18（Asia/Shanghai）。
-- 目标：`A:\GITHUB_MY_REP\AI Company\dsh-workspace-fusion`。工作目录下没有 Git 元数据，因此下列核对以实际文件、行号、哈希和运行结果为准，不以提交差异为准。
+- 目标：`A:\GITHUB_MY_REP\Plugins\dsh-workspace-fusion`。工作目录下没有 Git 元数据，因此下列核对以实际文件、行号、哈希和运行结果为准，不以提交差异为准。
 - 约束：未修改交付包；未安装/启用融合插件到真实 Desktop profile；没有用浏览器验收，也没有验证真实宿主挂载、渲染或路由返回。下文中的“通过/mock”只覆盖所标出的证据边界。
 - 参考：[CEO 验收标准与计划](<../planner/PLAN.md>)；Code Reviewer 的独立报告见 [REVIEW.md](<./REVIEW.md>)；交付方自述见 [FUSION_NOTES.md](<../../dsh-workspace-fusion/FUSION_NOTES.md>)。
 

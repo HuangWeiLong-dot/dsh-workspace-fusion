@@ -1,3 +1,4 @@
+> 路径说明：本文档原工作目录 `A:\GITHUB_MY_REP\AI Company\` 已迁移至 `A:\GITHUB_MY_REP\Plugins\`。文内路径已统一更新为新位置。
 # dsh-workspace-fusion — 融合实现与证据
 
 > 角色：Planner（实际协调并执行中的集成）。本文件记录已落地实现、验证证据、遗留项。
@@ -97,7 +98,7 @@ dsh-workspace-fusion/
 
 ## 5. 安装步骤（待 CEO 执行于真实 Desktop profile）
 1. 备份 `C:\Users\LongGe\.dsh\profiles\desktop\package.json` 与 `cordis.patch.yml`。
-2. 将 `dsh-workspace-fusion` 打包/复制为 profile 的依赖（例如 `pnpm pack` 后在 profile 目录 `pnpm add file:../../.../dsh-workspace-fusion`，或在 `package.json` dependencies 添加 `"dsh-workspace-fusion": "file:A:/GITHUB_MY_REP/AI Company/dsh-workspace-fusion"`）。
+2. 将 `dsh-workspace-fusion` 打包/复制为 profile 的依赖（例如 `pnpm pack` 后在 profile 目录 `pnpm add file:../../.../dsh-workspace-fusion`，或在 `package.json` dependencies 添加 `"dsh-workspace-fusion": "file:A:/GITHUB_MY_REP/Plugins/dsh-workspace-fusion"`）。
 3. 从 `package.json` 的 `dsh.profile.bundles` **移除** `dsh-better-workspace`；**确认没有** `dsh-coding-workspace`（当前 profile 无此包）。新增 `dsh-workspace-fusion`。
 4. 删除/注释 `cordis.patch.yml` 中旧 `better-workspace` row 配置（迁移 `statusPulse/styling/appearance` 到新 row 可选）。
 5. 重启 DSH Desktop 或刷新应加载 `cordis.patch.yml`（fusion 的 `- insert: workspace-fusion`）；检查日志 `[dsh-workspace-fusion] host half loaded; ...` 与设置页插件卡片。

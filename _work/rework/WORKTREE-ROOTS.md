@@ -1,3 +1,4 @@
+> 路径说明：本文档原工作目录 `A:\GITHUB_MY_REP\AI Company\` 已迁移至 `A:\GITHUB_MY_REP\Plugins\`。文内路径已统一更新为新位置。
 # WORKTREE ROOTS — fusion 左树「Worktrees」分组为空
 
 日期：2026-12-18
@@ -15,7 +16,7 @@ if (snap && Array.isArray(snap.ids) && snap.byId ...) {
 }
 ```
 
-当前 DSH 已注册的工作区里**没有 git 仓库**（当前工作区 `A:\GITHUB_MY_REP\AI Company` 不是 git 仓库），因此 `rootsOf()` 返回空数组 → `refresh()` 一个请求都不发 → 左树「Worktrees」分组永远为空（功能本身已实现、能列 worktree、能点进会话、复用了 better 树的 FolderRow / WorkspaceRow 样式）。
+当前 DSH 已注册的工作区里**没有 git 仓库**（当前工作区 `A:\GITHUB_MY_REP\Plugins` 不是 git 仓库），因此 `rootsOf()` 返回空数组 → `refresh()` 一个请求都不发 → 左树「Worktrees」分组永远为空（功能本身已实现、能列 worktree、能点进会话、复用了 better 树的 FolderRow / WorkspaceRow 样式）。
 
 真正有 worktree 的仓库是 `A:\GITHUB_MY_REP\InputA`，它有 **7 个 side worktree**（另有仓库自身的 main worktree），但它**没有**被注册为 DSH 工作区。
 

@@ -1,3 +1,4 @@
+> 路径说明：本文档原工作目录 `A:\GITHUB_MY_REP\AI Company\` 已迁移至 `A:\GITHUB_MY_REP\Plugins\`。文内路径已统一更新为新位置。
 # WORKTREE — 把原生 git worktree 渲染进 fusion 左树
 
 角色：Implementer（frontend-developer）。时间：2026-12-18。
@@ -55,7 +56,7 @@
 
 全部在本会话实测（未重启 DSH）：
 
-1. **构建**：`cd A:\GITHUB_MY_REP\AI Company\dsh-workspace-fusion && python build-client.py` → exit 0，三份产物写出；`python -m py_compile build-client.py` → exit 0。
+1. **构建**：`cd A:\GITHUB_MY_REP\Plugins\dsh-workspace-fusion && python build-client.py` → exit 0，三份产物写出；`python -m py_compile build-client.py` → exit 0。
 2. **语法**：`node --check src/client.js` → exit 0。
 3. **单测**：`node --test test/host-registry.mjs` → **4/4 通过**（single owner、右栏 3 tab、hero/settings、无重复注册）。注册测试实际 eval 了含 worktree 桥接的 bundle 并调 `apply(mockCtx)`；由于 `fetch` 缺失时 `refresh()` 提前返回、`setInterval(...).unref()`，测试未被挂住或抛错。
 4. **single-owner 文本断言**：`grep 'if (false) {' src/client.js` → 仅 1 处（coding 被禁用的 sidebar 注册）。
@@ -79,7 +80,7 @@
 ## 5. 返回摘要（五字段）
 
 - **产出**：`build-client.py` 新增 worktree 桥接补丁并重生成 `src/client.js`（949,632 chars）；fusion 左树根层新增可展开「Worktrees」FolderRow + 每 worktree 一个 WorkspaceRow（分支名+路径副标签+状态灯，复用 better 全部行样式），点击「进入」即 createWorkspace+startSession；启动/30s/手动三路刷新；按路径与官方工作区去重；同步到 profile 拷贝并 SHA-256 46/46 一致。
-- **犯的错**：初次探查 `_ref` 路径写错（在包内找，实际在 `A:\...\AI Company\_ref`），已纠正；SHA 校验脚本里误用了未定义变量 `$p`（仅影响一次性验证循环，随后用完整脚本重跑并全绿）。无构建/测试错误。
+- **犯的错**：初次探查 `_ref` 路径写错（在包内找，实际在 `A:\...\Plugins\_ref`），已纠正；SHA 校验脚本里误用了未定义变量 `$p`（仅影响一次性验证循环，随后用完整脚本重跑并全绿）。无构建/测试错误。
 - **用到的 skill**：`agency-frontend-developer`（白名单内）；未用其它 skill。
 - **卡点**：无阻塞。唯一环境约束是未重启 DSH、无 dev:web watcher，GUI 需刷新/重启才加载新 bundle（已在限制 2 写明，交 CEO 决定）。
 - **给流程的建议**：把「GUI 刷新后目视 worktree 行 + `cordis_inspect` Slot 验 single owner」并入 CEO 终验清单；后续若 worktree 需要持久自定义配色/图标，可按 `rowStyleOf('worktree:<key>')` 的 key 直接复用现有 Customize 面板，无需新 UI。

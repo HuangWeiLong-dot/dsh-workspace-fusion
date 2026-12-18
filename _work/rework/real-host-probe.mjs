@@ -24,7 +24,7 @@ import { pathToFileURL } from 'node:url'
 
 const GLOBAL_DSH = 'C:/Users/LongGe/AppData/Roaming/npm/node_modules/@deepseek-ai/dsh'
 const GLOBAL_NM = `${GLOBAL_DSH}/node_modules/`
-const FUSION = 'A:/GITHUB_MY_REP/AI Company/dsh-workspace-fusion'
+const FUSION = 'A:/GITHUB_MY_REP/Plugins/dsh-workspace-fusion'
 const home = mkdtempSync(join(tmpdir(), 'dsh-rework-home-'))
 mkdirSync(join(home, 'profiles', 'web'), { recursive: true })
 mkdirSync(join(home, '.dsh-temp'), { recursive: true })
@@ -185,6 +185,6 @@ if (ctx) {
 }
 console.log('[probe] diagnostics captured:', logs.length)
 for (const [t, m] of logs.filter(([, m]) => /workspace-fusion|dsh-coding|better-workspace|cannot get property/.test(m)).slice(0, 40)) console.log('  -', t, m.slice(0, 300))
-writeFileSync('A:/GITHUB_MY_REP/AI Company/_work/rework/real-host-probe.out.json', JSON.stringify(out, null, 2), 'utf8')
+writeFileSync('A:/GITHUB_MY_REP/Plugins/_work/rework/real-host-probe.out.json', JSON.stringify(out, null, 2), 'utf8')
 try { rmSync(home, { recursive: true, force: true }) } catch { /* ignore */ }
 process.exit(0)

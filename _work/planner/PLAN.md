@@ -1,6 +1,7 @@
+> 路径说明：本文档原工作目录 `A:\GITHUB_MY_REP\AI Company\` 已迁移至 `A:\GITHUB_MY_REP\Plugins\`。文内路径已统一更新为新位置。
 # dsh-workspace-fusion — Phase 1 源码审计与执行计划 (Planner)
 
-工作目录: `A:\GITHUB_MY_REP\AI Company`（空，仅本计划 + `_ref/` 只读参考副本）
+工作目录: `A:\GITHUB_MY_REP\Plugins`（空，仅本计划 + `_ref/` 只读参考副本）
 只读参考副本:
 - `_ref/better-workspace/` ← 从 desktop profile `node_modules/dsh-better-workspace` (v0.51.4) 复制
 - `_ref/coding-workspace/package/` ← npm registry `dsh-coding-workspace` 0.10.1 tarball 解包（该包**不在** desktop profile 里；CEO 提到"已装"，实际 profile 未安装，仅此副本可读）
@@ -62,7 +63,7 @@
 
 ### T1 Host 侧融合包 `dsh-workspace-fusion` (owner: backend-architect / Programmer)
 产出:
-- `A:\GITHUB_MY_REP\AI Company\dsh-workspace-fusion\package.json` — `name`, `version 0.1.0`, `type: module`, `exports` (`.`, `./client`, `./package.json`, `./cordis.patch.yml`?), `dsh.bundle.patch`, `dsh.client` inject list, `dsh.client.platform: web`, `license: MIT`, `engines.dsh`.
+- `A:\GITHUB_MY_REP\Plugins\dsh-workspace-fusion\package.json` — `name`, `version 0.1.0`, `type: module`, `exports` (`.`, `./client`, `./package.json`, `./cordis.patch.yml`?), `dsh.bundle.patch`, `dsh.client` inject list, `dsh.client.platform: web`, `license: MIT`, `engines.dsh`.
 - `cordis.patch.yml` — 单条 insert: `{ id: workspace-fusion, name: dsh-workspace-fusion }`（不再插 better-workspace/coding-workspace 行）。
 - `src/index.js` — host 半: `name='dsh-workspace-fusion'`, `inject` 与 Config；**复用 better 的 group-store / preset-store / title-source 逻辑**（拷贝或重新实现同功能），并提供 worktree/lineage 路由或复用 coding 路由注册模块（`registerPanelRoutes`, `registerLineageRoute`, `registerWorktreeList` 等）以让右栏面板可用。
 - `LICENSE` — MIT 原文（保留 `Copyright (c) KannaKuron` 与 coding-workspace 作者；如未知则保留节点原文/标准 MIT 声明）。

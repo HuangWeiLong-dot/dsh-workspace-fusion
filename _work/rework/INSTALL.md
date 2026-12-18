@@ -1,3 +1,4 @@
+> 路径说明：本文档原工作目录 `A:\GITHUB_MY_REP\AI Company\` 已迁移至 `A:\GITHUB_MY_REP\Plugins\`。文内路径已统一更新为新位置。
 # INSTALL — dsh-workspace-fusion → DSH Desktop profile
 
 日期：2026-12-18 13:49 +08:00 (Asia/Shanghai)
@@ -6,7 +7,7 @@
 
 ## 1. 摘要
 
-把本地 fusion 插件包（`A:\GITHUB_MY_REP\AI Company\dsh-workspace-fusion`）以 `file:` 依赖方式装进 desktop profile，替换旧的 `dsh-better-workspace`。**未重启 / 未关闭 DSH**——当前会话仍在运行，需用户手动重启 DSH 后新插件才会加载生效。
+把本地 fusion 插件包（`A:\GITHUB_MY_REP\Plugins\dsh-workspace-fusion`）以 `file:` 依赖方式装进 desktop profile，替换旧的 `dsh-better-workspace`。**未重启 / 未关闭 DSH**——当前会话仍在运行，需用户手动重启 DSH 后新插件才会加载生效。
 
 ## 2. 改前备份
 
@@ -30,19 +31,19 @@ C:\Users\LongGe\.dsh\profiles\desktop\_backup-20261218-134757
 使用官方 CLI 安装（转发给 profile 内 pnpm v11.28.5）：
 
 ```
-dsh plugin --profile desktop add "file:A:/GITHUB_MY_REP/AI Company/dsh-workspace-fusion"
+dsh plugin --profile desktop add "file:A:/GITHUB_MY_REP/Plugins/dsh-workspace-fusion"
 ```
 
 CLI 返回 `EXITCODE=0`，输出关键行：
 
 ```
 dependencies:
-+ dsh-workspace-fusion dsh-workspace-fusion@file:A:/GITHUB_MY_REP/AI Company/dsh-workspace-fusion(@deepseek-ai/dsh-brand@0.2.2-rc.1)(zod@4.6.7)
++ dsh-workspace-fusion dsh-workspace-fusion@file:A:/GITHUB_MY_REP/Plugins/dsh-workspace-fusion(@deepseek-ai/dsh-brand@0.2.2-rc.1)(zod@4.6.7)
 Done in 12.6s using pnpm v11.28.5
 ```
 
 CLI 自动完成了两件事：
-- `dependencies` 加入 `"dsh-workspace-fusion": "file:A:/GITHUB_MY_REP/AI Company/dsh-workspace-fusion"`
+- `dependencies` 加入 `"dsh-workspace-fusion": "file:A:/GITHUB_MY_REP/Plugins/dsh-workspace-fusion"`
 - `dsh.profile.bundles` 末尾加入 `"dsh-workspace-fusion"`
 
 随后手动编辑 `package.json` 删除旧的 `"dsh-better-workspace": "^0.51.4"` 依赖条目。
@@ -61,14 +62,14 @@ dsh plugin --profile desktop -- install --frozen-lockfile=false
 ```json
 "dependencies": {
   ...
-  "dsh-workspace-fusion": "file:A:/GITHUB_MY_REP/AI Company/dsh-workspace-fusion",
+  "dsh-workspace-fusion": "file:A:/GITHUB_MY_REP/Plugins/dsh-workspace-fusion",
   ...
 }
 "dsh": { "profile": { "bundles": [ ..., "dsh-workspace-fusion" ] } }
 ```
 
 - `dependencies.dsh-better-workspace`：已移除（undefined）
-- `dependencies.dsh-workspace-fusion`：`file:A:/GITHUB_MY_REP/AI Company/dsh-workspace-fusion`
+- `dependencies.dsh-workspace-fusion`：`file:A:/GITHUB_MY_REP/Plugins/dsh-workspace-fusion`
 - `dsh.profile.bundles`：含 `dsh-workspace-fusion`，不含 `dsh-better-workspace`
 
 ### 3.3 cordis.patch.yml 配置迁移
@@ -115,7 +116,7 @@ dsh plugin --profile desktop -- install --frozen-lockfile=false
 | 6 | 旧外观数据保留 | 与备份逐键对比 | ✅ `hasOldRow=false hasNewRow=true stylingEqual=true` |
 | 7 | fusion 包可被 profile 解析 | `require.resolve('dsh-workspace-fusion/package.json',{paths:[profile]})` | ✅ 解析到 `node_modules\dsh-workspace-fusion\package.json` |
 | 8 | node_modules 实体存在 | 文件系统检查 | ✅ `node_modules\dsh-workspace-fusion\src\index.js` 存在（pnpm hoisted 目录，非 symlink） |
-| 9 | 锁文件指向本地包 | `pnpm-lock.yaml` | ✅ `resolution: {directory: A:/GITHUB_MY_REP/AI Company/dsh-workspace-fusion, type: directory}` |
+| 9 | 锁文件指向本地包 | `pnpm-lock.yaml` | ✅ `resolution: {directory: A:/GITHUB_MY_REP/Plugins/dsh-workspace-fusion, type: directory}` |
 | 10 | 未重启 / 未关闭 DSH | 进程启动时间检查 | ✅ `DeepSeek Harness` 进程启动时间为 11:51 / 11:56 / 13:49，均早于本次改动（13:46 起）；GUI `127.0.0.1:3977` 仍返回响应（401 为鉴权挑战，说明服务存活） |
 
 ### 关于「裸 Node import 验证」的说明（重要，非隐瞒）
