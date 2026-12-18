@@ -1,0 +1,17 @@
+# dsh-workspace-fusion bundle patch.
+#
+# One row only: the fusion package itself. Its browser half is served through
+# exports["./client"] and mounted by the browser boot graph (window.__DSH_BOOT__).
+# Do not add dsh-better-workspace or dsh-coding-workspace rows beside it —
+# those two both register sidebar.workspaces at priority -1.
+- insert:
+    - id: workspace-fusion
+      name: 'dsh-workspace-fusion'
+      config:
+        # Repo roots whose git worktrees are listed in the left tree's
+        # "Worktrees" group. The host route /dsh-coding-workspace/git-worktrees
+        # resolves the given directory to its repo root (git rev-parse
+        # --show-toplevel) and never scans sub-directories, so every entry
+        # must be a REPOSITORY ROOT, not a parent folder.
+        worktreeRoots:
+          - 'A:\GITHUB_MY_REP\InputA'

@@ -1,0 +1,10 @@
+# NOTICE — 版权与许可
+
+`dsh-workspace-fusion` 为 MIT 许可的衍生融合包，保留以下上游版权声明：
+
+- **dsh-better-workspace** 0.51.4 — MIT — Copyright (c) KannaKuron — https://github.com/KannaKuron/dsh-better-workspace
+  - 进入本包的文件：`src/client.js` 中的 better 部分（含其同源样式/文案约定）、`src/client.locales.js`、`src/client.styles.js`、`src/coding/{group-store,preset-store,group-api,workspace-presets,title-source}.js` 以及 `src/index.js` 中对应 host 逻辑。
+- **dsh-coding-workspace** 0.10.1 — MIT — npm `dsh-coding-workspace`（vendor 自发布 tarball；npm 元数据未含作者名，LICENSE 文本沿用 MIT 原文）
+  - 进入本包的文件：`src/client.js` 中 coding 部分（右侧面板、worktree 节点、Git/Diff/Edit 客户端逻辑）、`src/coding/**` 全部 host JS 模块、`src/index.js` 中 coding host 逻辑。
+
+上游许可文本全文见包根目录 `LICENSE`。

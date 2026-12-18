@@ -1,0 +1,17 @@
+﻿# build inputs — read-only upstream copies, regenerable from npm
+_ref/
+_ref_cw/
+*.tgz
+
+# python
+__pycache__/
+*.pyc
+
+# node
+node_modules/
+
+# editor / OS
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

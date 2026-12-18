@@ -1,0 +1,626 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""build-client.py — fuse the two third-party client bundles into the single
+`dsh-workspace-fusion` browser bundle, and normalise the two package-local
+chunks so they register under the fusion owner id.
+
+Inputs (read-only):
+  _ref/better-workspace/src/client.js          (whole bundle, MIT KannaKuron)
+  _ref/better-workspace/src/client.styles.js   (package-local chunk, MIT)
+  _ref/better-workspace/src/client.locales.js  (package-local chunk, MIT)
+  _ref/coding-workspace/package/lib/client.js  (esbuild IIFE, MIT)
+Outputs (all under dsh-workspace-fusion/src/):
+  client.js           — better bundle + inlined coding browser half
+  client.styles.js    — better stylesheet chunk, re-registered under the fusion id
+  client.locales.js   — better locale tables, re-registered under the fusion id
+
+Why the chunk rewrite is required (review B1):
+  The official `ClientModuleSystem.importChunk(ownerId, fileName)` expects the
+  chunk script to call `__ModuleLoader__.load({ id: <ownerId>, chunk: <fileName>, ... })`;
+  `register()` then stores it under `${ownerId}/${fileName}`.  The better upstream
+  chunks still carry `id: 'dsh-better-workspace'`, so when they are fetched for the
+  fusion row the loader stores `dsh-better-workspace/client.styles.js` and then
+  rejects the request with `loaded without registering
+  "dsh-workspace-fusion/client.styles.js" via __ModuleLoader__.load`.  We rewrite
+  exactly that one id literal (and the header comment that names the package);
+  nothing else in either chunk is touched.
+
+What the script does to client.js (all mechanical, byte-range based, verified by asserts):
+  1. Takes the better-workspace bundle text (its __ModuleLoader__.load wrapper is
+     id: 'dsh-better-workspace') and un-lines its IIFE head so it is valid inside
+     the merged factory too.
+  2. Neutralises the coding bundle's *own* top-level `sidebar.workspaces`
+     registration (single-slot conflict root) by wrapping that one
+     `ctx.slots.inject("sidebar.workspaces", ...)` statement in `if (false)`.
+  3. Renames the coding module's `apply(ctx)` to `applyCoding(ctx)` and inlines
+     the coding IIFE right before the better bundle's final `return {`.
+  4. Adds `fusionApply(ctx)` as `apply`, which runs better's apply first and then
+     the coding right-pane `applyCoding(ctx)`; the two halves are independently
+     guarded so a failure in one never prevents the other from registering.
+   5. Renames the module id / name to `dsh-workspace-fusion`.
+   6. FUSION WORKTREE BRIDGE: reads the still-live coding host route
+      `/dsh-coding-workspace/git-worktrees` from the better bundle's apply()
+      layer, exposes it through `browserInjected` as a stable observable face,
+      and renders the inventory as virtual, deduplicated root rows in
+      BetterBrowser using the existing FolderRow / WorkspaceRow styling. The
+      coding sidebar registration stays disabled (single owner invariant).
+"""
+import sys
+from pathlib import Path
+
+import yaml
+
+ROOT = Path(__file__).resolve().parent.parent
+BETTER = ROOT / "_ref" / "better-workspace" / "src" / "client.js"
+BETTER_CHUNKS = {
+    "client.styles.js": ROOT / "_ref" / "better-workspace" / "src" / "client.styles.js",
+    "client.locales.js": ROOT / "_ref" / "better-workspace" / "src" / "client.locales.js",
+}
+CODING = ROOT / "_ref" / "coding-workspace" / "package" / "lib" / "client.js"
+SRC = ROOT / "dsh-workspace-fusion" / "src"
+OUT = SRC / "client.js"
+PATCH_YML = ROOT / "dsh-workspace-fusion" / "cordis.patch.yml"
+
+OLD_ID = "dsh-better-workspace"
+NEW_ID = "dsh-workspace-fusion"
+
+CODING_HEAD = 'window.__ModuleLoader__.load({id:"dsh-coding-workspace",factory:(require)=>{var module={exports:{}};var exports=module.exports;Object.defineProperty(exports,Symbol.toStringTag,{value:"Module"});'
+CODING_FOOT = ';return module.exports;}});'
+
+
+def read_upstream(path: Path) -> str:
+    """Upstream text with LF newlines (the shipped bundles are LF already)."""
+    return path.read_text(encoding="utf-8").replace("\r\n", "\n")
+
+
+def rewrite_chunk(text: str, name: str) -> str:
+    """Re-register one better chunk under the fusion owner id.
+
+    Official `register()` derives the table key as `${id}/${chunk}` from the
+    `id` and `chunk` fields, so only the id literal changes.
+    """
+    old_reg = "  id: '%s',\n  chunk: '%s',\n  factory: () => {" % (OLD_ID, name)
+    new_reg = "  id: '%s',\n  chunk: '%s',\n  factory: () => {" % (NEW_ID, name)
+    assert text.count(old_reg) == 1, f"chunk registration anchor for {name}"
+    out = text.replace(old_reg, new_reg)
+    # Header comment names the package; keep it truthful for the fork.
+    old_doc = " * %s \u2014 " % OLD_ID
+    assert out.count(old_doc) == 1, f"chunk doc header for {name}"
+    out = out.replace(old_doc, " * %s \u2014 " % NEW_ID)
+    return out
+
+
+# ---------------------------------------------------------------------------
+# 6. Native git-worktree bridge into the fusion (better) left tree.
+#
+# Coding-workspace's own left-tree UI is deliberately disabled by step 2, so
+# its worktree inventory has no renderer. The host route is independent of the
+# sidebar registration and stays live; this patch wires it into BetterBrowser
+# without touching the official `workspaces` snapshot (virtual rows only).
+# ---------------------------------------------------------------------------
+
+WT_MODULE_BLOCK = r"""
+    /* ============== fusion: native git worktree data source ============ */
+    // The coding-workspace sidebar registration is disabled in this bundle
+    // (single `sidebar.workspaces` owner). Its git-worktrees HOST ROUTE is not
+    // a sidebar registration and remains live, so the fusion browser reads it
+    // directly. Nothing here mutates the official `workspaces` snapshot: the
+    // rows are virtual and deduplicated against registered workspace paths.
+    let fusionWorktreeFace = null
+    // Configured repository roots (cordis.patch.yml `worktreeRoots` of the
+    // `workspace-fusion` row), injected at BUILD time from that YAML file.
+    // The host route /dsh-coding-workspace/git-worktrees resolves the given
+    // directory to its repo root with `git rev-parse --show-toplevel` and
+    // never scans sub-directories, so every configured entry must itself be
+    // a repository root. The list complements the registered workspace
+    // paths: a repo the user never opened as a workspace still has worktrees
+    // worth listing.
+    const FUSION_WORKTREE_ROOTS = __FUSION_WORKTREE_ROOTS__
+    // Live override of the same list, read from the host ConfigForm of the
+    // `workspace-fusion` row (the profile patch may add `worktreeRoots` to
+    // that row's config). Empty when the host has no such form.
+    let fusionWorktreeLiveRoots = []
+    const FUSION_EMPTY_WT = { loading: false, items: [], roots: [], error: null, at: 0 }
+
+    const fusionWtNorm = (p) => String(p || '')
+      .replace(/\\/g, '/')
+      .replace(/\/+$/, '')
+      .toLowerCase()
+
+    const makeFusionWorktreeFace = (workspacesService) => {
+      let snapshot = FUSION_EMPTY_WT
+      const listeners = new Set()
+      let inFlight = false
+      const getSnapshot = () => snapshot
+      const subscribe = (listener) => {
+        listeners.add(listener)
+        return () => { listeners.delete(listener) }
+      }
+      const emit = () => {
+        for (const listener of listeners) { try { listener() } catch (error) { /* one bad listener never blocks the rest */ } }
+      }
+      // Roots = configured repo roots (cordis.patch.yml `worktreeRoots`) ∪
+      // registered workspace paths. The route resolves any in-repo directory
+      // to its repo root, so a registered workspace path inside a repo is
+      // enough to enumerate that repo's worktrees.
+      const rootsOf = () => {
+        const src = workspacesService && workspacesService.list
+        const snap = src && typeof src.getSnapshot === 'function' ? src.getSnapshot() : null
+        const out = []
+        const seen = new Set()
+        const push = (p) => {
+          if (typeof p !== 'string' || p === '') return
+          const key = fusionWtNorm(p)
+          if (!key || seen.has(key)) return
+          seen.add(key)
+          out.push(p)
+        }
+        for (const root of FUSION_WORKTREE_ROOTS) push(root)
+        for (const root of fusionWorktreeLiveRoots) push(root)
+        if (snap && Array.isArray(snap.ids) && snap.byId && typeof snap.byId === 'object') {
+          for (const id of snap.ids) { const w = snap.byId[id]; if (w) push(w.path) }
+        } else if (snap && Array.isArray(snap.items)) {
+          for (const w of snap.items) if (w) push(w.path)
+        }
+        return out
+      }
+      const refresh = async () => {
+        if (inFlight || typeof fetch !== 'function') return
+        inFlight = true
+        snapshot = { ...snapshot, loading: true }
+        emit()
+        try {
+          const roots = rootsOf()
+          const found = new Map()
+          let error = null
+          for (const dir of roots) {
+            try {
+              const response = await fetch('/dsh-coding-workspace/git-worktrees', {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({ dir }),
+              })
+              const body = await response.json()
+              if (!body || body.ok !== true || !Array.isArray(body.worktrees)) {
+                if (body && body.message) error = String(body.message)
+                continue
+              }
+              for (const wt of body.worktrees) {
+                if (!wt || wt.bare === true) continue
+                // The FIRST porcelain entry is the repository's own main
+                // worktree (the repo root itself), not a side worktree. The
+                // "Worktrees" group lists SIDE worktrees only, so the repo
+                // root never appears as a row of its own group.
+                if (wt.isMain === true) continue
+                const repoRootKey = fusionWtNorm(body.root || '')
+                if (repoRootKey && fusionWtNorm(wt.path) === repoRootKey) continue
+                const key = fusionWtNorm(wt.path)
+                if (!key || found.has(key)) continue
+                found.set(key, {
+                  key,
+                  path: String(wt.path || ''),
+                  branch: String(wt.branch || ''),
+                  head: String(wt.head || ''),
+                  detached: wt.detached === true,
+                  isMain: wt.isMain === true,
+                  repoRoot: String(body.root || dir),
+                })
+              }
+            } catch (requestError) {
+              error = error || (requestError && requestError.message ? requestError.message : String(requestError))
+            }
+          }
+          snapshot = { loading: false, items: [...found.values()], roots, error, at: Date.now() }
+        } catch (error) {
+          snapshot = {
+            loading: false, items: snapshot.items, roots: snapshot.roots,
+            error: String(error && error.message ? error.message : error), at: Date.now(),
+          }
+        } finally {
+          inFlight = false
+          emit()
+        }
+      }
+      return { getSnapshot, subscribe, refresh }
+    }
+
+"""
+
+WT_APPLY_BLOCK = r"""
+      // fusion: start the native worktree inventory once, then poll every 30s.
+      // The timer is unref'd in Node so the registration test never hangs;
+      // browsers simply ignore unref(). Both steps are guarded: a host without
+      // fetch (or a failing route) only leaves the worktree group empty.
+      try {
+        fusionWorktreeFace = makeFusionWorktreeFace(workspaces)
+        void fusionWorktreeFace.refresh()
+        const wtTimer = setInterval(() => { void fusionWorktreeFace.refresh() }, 30000)
+        if (wtTimer && typeof wtTimer.unref === 'function') wtTimer.unref()
+      } catch (error) {
+        console.warn('[dsh-workspace-fusion] worktree inventory failed to start', error)
+        fusionWorktreeFace = null
+      }
+      // fusion: live `worktreeRoots` override from the host ConfigForm of the
+      // `workspace-fusion` row. The build-time constant carries the package
+      // default; a profile patch that lists MORE repo roots on that row
+      // reaches the browser only through this form, so read it once the
+      // configForms service arrives and refresh the inventory when it does.
+      try {
+        if (ctx && typeof ctx.inject === 'function') {
+          ctx.inject(['configForms'], (fctx) => {
+            try {
+              const forms = fctx && fctx.configForms
+              const form = forms && typeof forms.get === 'function' ? forms.get('workspace-fusion') : null
+              if (!form || typeof form.getSnapshot !== 'function') return
+              const read = () => {
+                const snap = form.getSnapshot()
+                const value = snap && snap.value && typeof snap.value === 'object' ? snap.value : null
+                const roots = value && Array.isArray(value.worktreeRoots) ? value.worktreeRoots : []
+                fusionWorktreeLiveRoots = roots
+                  .filter((r) => typeof r === 'string' && r !== '')
+                  .map((r) => r.trim())
+                  .filter(Boolean)
+                if (fusionWorktreeFace && typeof fusionWorktreeFace.refresh === 'function') {
+                  void fusionWorktreeFace.refresh()
+                }
+              }
+              read()
+              if (typeof form.subscribe === 'function') form.subscribe(read)
+            } catch (error) {
+              console.warn('[dsh-workspace-fusion] worktreeRoots config read failed', error)
+            }
+          })
+        }
+      } catch (error) {
+        console.warn('[dsh-workspace-fusion] worktreeRoots config wiring failed', error)
+      }
+"""
+
+WT_INJECT_LINE = """        // fusion: stable getter for the native git-worktree inventory. The
+        // coding-workspace sidebar registration that used to own this UI is
+        // disabled; only the host route and this read-side bridge remain.
+        worktreeFace: () => fusionWorktreeFace,
+"""
+
+WT_BROWSER_HOOKS = r"""
+      // fusion: subscribe to the worktree inventory. These hooks sit above the
+      // constant injected-hook gate below, so the hook count never varies.
+      const worktreeSnapshot = useObservableSnapshot(typeof worktreeFace === 'function' ? worktreeFace() : null) || FUSION_EMPTY_WT
+      const [worktreeExpanded, setWorktreeExpanded] = React.useState(true)
+      const [worktreeDetailKey, setWorktreeDetailKey] = React.useState(null)
+"""
+
+WT_ROWS_BLOCK = r"""
+      /* ------- fusion: native git worktree rows (virtual, deduped) ------ */
+      // Adopting a worktree registers it as an official workspace and opens a
+      // session there — the same adopt-then-startSession sequence the picker
+      // uses (see adoptPath). The inventory then refreshes so the virtual row
+      // disappears and the real workspace row takes over (dedup).
+      const adoptWorktree = (wt) => {
+        const existing = (items || []).find((w) => fusionWtNorm(w && w.path) === fusionWtNorm(wt.path))
+        const openWorkspaceSession = (id) => {
+          if (id !== undefined && id !== null && typeof startSession === 'function') startSession(id)
+        }
+        if (existing) { openWorkspaceSession(existing.workspaceId); return }
+        Promise.resolve()
+          .then(() => createWorkspace({ path: wt.path }))
+          .then((workspace) => {
+            if (!workspace) return
+            const id = workspace.workspaceId !== undefined ? workspace.workspaceId : (workspace.workspace && workspace.workspace.workspaceId)
+            openWorkspaceSession(id)
+            const face = typeof worktreeFace === 'function' ? worktreeFace() : null
+            if (face && typeof face.refresh === 'function') void face.refresh()
+          })
+          .catch((error) => console.warn('[dsh-workspace-fusion] worktree adopt failed', error))
+      }
+      const renderWorktreeRows = () => {
+        const face = typeof worktreeFace === 'function' ? worktreeFace() : null
+        const snap = worktreeSnapshot
+        const wtItems = snap && Array.isArray(snap.items) ? snap.items : []
+        if (wtItems.length === 0 && !(snap && snap.loading)) return []
+        const officialPaths = new Set((items || []).map((w) => fusionWtNorm(w && w.path)).filter(Boolean))
+        const visible = wtItems.filter((wt) => !officialPaths.has(fusionWtNorm(wt.path)))
+        if (visible.length === 0) return []
+        const groupKey = 'group:worktrees'
+        const groupOpen = searching ? true : worktreeExpanded
+        const sessionIdsByPath = (path) => {
+          const out = []
+          const byId = list && list.byId ? list.byId : null
+          if (!byId) return out
+          const wanted = fusionWtNorm(path)
+          for (const id of Object.keys(byId)) {
+            const row = byId[id]
+            if (row && fusionWtNorm(row.cwd) === wanted) out.push(id)
+          }
+          return out
+        }
+        const rows = [E(FolderRow, {
+          key: groupKey,
+          // FolderRow/countWorkspaces only read name/workspaces/folders: reuse
+          // the plain-folder row verbatim (chevron, icon, colour, glow, stroke).
+          node: { name: 'Worktrees', workspaces: visible, folders: [], idPath: groupKey, path: '', scope: '' },
+          depth: 0,
+          expanded: groupOpen,
+          onToggle: () => { if (!searching) setWorktreeExpanded(!worktreeExpanded) },
+          custStyle: rowStyleOf(groupKey),
+          iconMode: (styleEntry(groupKey) || {}).icon || 'solid',
+          t,
+        })]
+        if (!groupOpen) return rows
+        for (const wt of visible) {
+          const key = 'worktree:' + wt.key
+          const ids = sessionIdsByPath(wt.path)
+          let pulse = null
+          for (const id of ids) {
+            const state = relayStateOf(list.byId[id])
+            if (state && (!pulse || pulseRank(state) > pulseRank(pulse))) pulse = state
+          }
+          const label = wt.branch || (wt.detached ? (wt.head || 'detached') : basename(wt.path))
+          const virtual = {
+            workspaceId: key, title: label, leaf: label,
+            path: wt.path, sessionIds: ids,
+          }
+          const detailOpen = worktreeDetailKey === key
+          rows.push(E(WorkspaceRow, {
+            key,
+            workspace: virtual,
+            depth: 1,
+            count: ids.length,
+            sessionsOpen: detailOpen,
+            currentInside: false,
+            onToggle: () => setWorktreeDetailKey(detailOpen ? null : key),
+            onStart: () => adoptWorktree(wt),
+            subLabel: wt.path,
+            custStyle: rowStyleOf(key),
+            iconMode: (styleEntry(key) || {}).icon || 'solid',
+            pulse,
+            newSessionLabel: t('session.new'),
+            t,
+            ot: officialT,
+            useContextMenu,
+            useContextMenuOpener,
+            useContextMenuTarget,
+            renderFactorySlot,
+          }))
+          if (detailOpen) {
+            rows.push(E('div', {
+              key: key + ':detail',
+              className: 'bw-row',
+              style: {
+                '--bw-indent': '24px', display: 'flex', alignItems: 'center', gap: 8,
+                paddingTop: 2, paddingBottom: 2, opacity: .78,
+              },
+            },
+              E('span', {
+                style: { fontFamily: 'monospace', fontSize: 11, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', flex: 1, minWidth: 0 },
+                title: wt.path,
+              }, wt.path),
+              E('span', { style: { fontSize: 11, opacity: .8 } }, wt.branch ? (wt.detached ? 'detached' : wt.branch) : (wt.head || '')),
+              E('button', {
+                type: 'button', className: 'bw-row-btn', title: '进入 worktree', 'aria-label': '进入 worktree',
+                onClick: () => adoptWorktree(wt),
+              }, '进入'),
+              E('button', {
+                type: 'button', className: 'bw-row-btn', title: '刷新 worktree 列表', 'aria-label': '刷新 worktree 列表',
+                onClick: () => { if (face && typeof face.refresh === 'function') void face.refresh() },
+              }, '\u21bb'),
+            ))
+          }
+        }
+        return rows
+      }
+      if (!searching) bodyRows.push(...renderWorktreeRows())
+"""
+
+
+def apply_worktree_patch(better: str) -> str:
+    """Bridge the live git-worktrees route into BetterBrowser's root rows."""
+
+    def once(text: str, anchor: str, replacement: str, label: str) -> str:
+        assert text.count(anchor) == 1, f"worktree anchor {label}: {text.count(anchor)} matches"
+        return text.replace(anchor, replacement, 1)
+
+    out = better
+    # 1. module-scope data-source helper, before apply()
+    out = once(out, "    async function apply(ctx) {", WT_MODULE_BLOCK + "    async function apply(ctx) {", "module block")
+    # 2. apply(): kick off startup refresh + 30s polling
+    out = once(out, "      pickerState.api = uiWorkspace\n",
+               "      pickerState.api = uiWorkspace\n" + WT_APPLY_BLOCK, "apply refresh")
+    # 3. browserInjected: stable getter, same late-arrival discipline as presetFaceOf
+    out = once(out, "        presetFaceOf: () => presetFace,\n",
+               "        presetFaceOf: () => presetFace,\n" + WT_INJECT_LINE, "inject getter")
+    # 4. BetterBrowser props destructure
+    out = once(out, "        presetFaceOf,\n        contextMenuFaceOf, setMenuBridge,",
+               "        presetFaceOf,\n        worktreeFace,\n        contextMenuFaceOf, setMenuBridge,", "props destructure")
+    # 5. BetterBrowser hooks (above the constant injected-hook gate)
+    out = once(out, "      const groups = useGroupState()\n\n      if (typeof useWorkspaces !== 'function' || typeof useSessions !== 'function') {",
+               "      const groups = useGroupState()\n" + WT_BROWSER_HOOKS +
+               "\n      if (typeof useWorkspaces !== 'function' || typeof useSessions !== 'function') {", "browser hooks")
+    # 6. WorkspaceRow: optional secondary path label (existing row styling)
+    row_sig = "hoverBody, dataRowKey, t, ot, useContextMenu, useContextMenuOpener, useContextMenuTarget, renderFactorySlot })"
+    out = once(out, row_sig,
+               "hoverBody, dataRowKey, subLabel, t, ot, useContextMenu, useContextMenuOpener, useContextMenuTarget, renderFactorySlot })",
+               "WorkspaceRow signature")
+    label_line = "        E('span', { className: cls('bw-row-label', '_title', pulse && custStyle && custStyle.textShadow && 'bw-pulse-text'), title: workspace.title || workspace.leaf }, workspace.leaf),\n"
+    sub_label_line = (
+        "        subLabel ? E('span', {\n"
+        "          className: 'bw-row-sublabel', title: subLabel,\n"
+        "          style: { marginLeft: 8, flex: '0 1 auto', maxWidth: '45%', opacity: .62, fontSize: 11, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', minWidth: 0 },\n"
+        "        }, subLabel) : null,\n"
+    )
+    out = once(out, label_line, label_line + sub_label_line, "WorkspaceRow subLabel")
+    # 7. render rows at root, before the empty-state check
+    out = once(out, "      const isEmpty = bodyRows.length === 0",
+               WT_ROWS_BLOCK + "\n      const isEmpty = bodyRows.length === 0", "root rows")
+    # 8. inject the configured repo roots as a build-time constant
+    roots_literal = js_string_list(configured_worktree_roots())
+    assert out.count("__FUSION_WORKTREE_ROOTS__") == 1, "worktree roots placeholder"
+    out = out.replace("__FUSION_WORKTREE_ROOTS__", roots_literal)
+    return out
+
+
+def configured_worktree_roots() -> list:
+    """Read `worktreeRoots` from the package's own cordis.patch.yml row.
+
+    The row id is `workspace-fusion`; a user profile may override the same
+    field in its own patch, but the package default is what the built bundle
+    ships with (the browser half cannot read the profile patch itself).
+    """
+    try:
+        document = yaml.safe_load(PATCH_YML.read_text(encoding="utf-8"))
+    except Exception as error:  # pragma: no cover - defensive
+        print("warning: could not read %s: %s" % (PATCH_YML, error))
+        return []
+    rows = []
+    if isinstance(document, list):
+        rows = list(document)
+    elif isinstance(document, dict):
+        rows = list(document.get("insert") or [])
+    # The patch file's own shape is `- insert: [ {id, name, config}, ... ]`,
+    # so flatten one level of `insert` lists into the row list.
+    flat = []
+    for row in rows:
+        if isinstance(row, dict) and isinstance(row.get("insert"), list):
+            flat.extend(row["insert"])
+        else:
+            flat.append(row)
+    rows = flat
+    for row in rows:
+        if not isinstance(row, dict):
+            continue
+        if row.get("id") != "workspace-fusion":
+            continue
+        config = row.get("config")
+        if not isinstance(config, dict):
+            return []
+        roots = config.get("worktreeRoots")
+        if not isinstance(roots, list):
+            return []
+        return [str(r) for r in roots if isinstance(r, str) and r.strip() != ""]
+    return []
+
+
+def js_string_list(values: list) -> str:
+    """Render a Python string list as a JavaScript array literal."""
+    parts = []
+    for value in values:
+        escaped = (
+            value.replace("\\", "\\\\")
+            .replace("'", "\\'")
+            .replace("\n", "\\n")
+            .replace("\r", "\\r")
+        )
+        parts.append("'" + escaped + "'")
+    return "[" + ", ".join(parts) + "]"
+
+
+def main() -> int:
+    better = read_upstream(BETTER)
+    coding = read_upstream(CODING)
+
+    assert "id: 'dsh-better-workspace'" in better
+    assert better.rstrip().endswith("})"), "better bundle ending"
+    assert coding.startswith(CODING_HEAD), "coding head marker"
+    assert coding.rstrip().endswith(CODING_FOOT), "coding foot marker"
+
+    # ---- fusion worktree bridge: virtual rows in the better left tree ------
+    # Applied before the fusion splicing below; every later anchor is found by
+    # exact string search, so the extra lines do not disturb steps 1-5.
+    better = apply_worktree_patch(better)
+
+    # ---- 1. coding: strip its esbuild wrapper (its module/exports bindings too) —
+    body = coding[len(CODING_HEAD):]
+    body = body[: body.rstrip().rfind(CODING_FOOT)]
+    # The wrapper opened an arrow body `factory:(require)=>{ ...` and the module
+    # bindings are the first three statements of the line after the newline.
+    # Strip them so the body can be re-wrapped cleanly in our IIFE below.
+    assert body.startswith("\n\"use strict\";\n"), "coding body starts with use strict"
+    body = body[len("\n\"use strict\";\n"):]
+
+    # ---- 2. neutralise coding's own sidebar.workspaces registration ----------
+    needle = "ctx.slots.inject(\n    \"sidebar.workspaces\","
+    assert body.count(needle) == 1, "expected exactly one coding sidebar.workspaces inject"
+    idx = body.index(needle)
+    # statement runs to the matching ");\n  );\n" — find the next "\n  );\n" after the register call
+    end_marker = "\n  );\n"
+    end = body.index(end_marker, idx) + len(end_marker)
+    neutralised = (
+        "  /* [fusion] coding-workspace's own sidebar.workspaces registration "
+        "(priority -1) is disabled: the fusion bundle is the single owner. */\n"
+        "  if (false) {\n"
+        "    " + body[idx:end].rstrip() + "\n"
+        "  }\n"
+    )
+    body = body[:idx] + neutralised + body[end:]
+
+    # ---- 3. rename its apply to applyCoding ----------------------------------
+    assert body.count("function apply(ctx) {") == 1, "coding apply count"
+    body = body.replace("function apply(ctx) {", "function applyCoding(ctx) {")
+
+    # ---- 4. wrap the coding body in its own IIFE with shadowed module/exports --
+    coding_block = "\n\n;/* ==============================================================\n" \
+        " *  dsh-coding-workspace 0.10.1 \u2014 fused client module (MIT)\n" \
+        " *  The block below is the coding-workspace browser half. Its own\n" \
+        " *  sidebar.workspaces registration is neutralised; its right-pane\n" \
+        " *  registrations are performed by fusionApply() -> applyCoding().\n" \
+        " * ============================================================== */\n" \
+        "(function () {\n" \
+        "const module = { exports: {} };\n" \
+        "const exports = module.exports;\n" \
+        + body + "\n  __fusionCodingApply = applyCoding;\n})();\n"
+    assert "const module = { exports: {} };" in coding_block, "module shadow missing"
+    assert "__fusionCodingApply = applyCoding;" in coding_block, "local assignment missing"
+
+    # ---- 5. splice the block BEFORE better's final `return {...}` and wire apply
+    wiring = """
+    // ---- fusion wiring: coding-workspace right pane (single owner stays better)
+    // The coding IIFE above ran at module evaluation time (before this return)
+    // and saved its own browser-half apply into the factory-local binding.
+    async function fusionApply(ctx) {
+      try { await apply(ctx) } catch (e) { console.warn('[dsh-workspace-fusion] better half failed', e) }
+      try {
+        const codingApply = __fusionCodingApply
+        if (typeof codingApply === 'function') codingApply(ctx)
+        else console.warn('[dsh-workspace-fusion] coding apply not found; right pane skipped')
+      } catch (e) {
+        console.warn('[dsh-workspace-fusion] right-pane registrations skipped', e)
+      }
+    }
+"""
+    ret_anchor = "    return {\n      name: 'dsh-better-workspace',\n"
+    assert better.count(ret_anchor) == 1, "better return anchor"
+    fused = better.replace(ret_anchor, coding_block + wiring + "\n" + ret_anchor)
+    fused = fused.replace(
+        '  factory: (require) => {\n',
+        '  factory: (require) => {\n    let __fusionCodingApply;\n',
+        1,
+    )
+    fused = fused.replace("id: 'dsh-better-workspace'", "id: 'dsh-workspace-fusion'")
+    fused = fused.replace("name: 'dsh-better-workspace'", "name: 'dsh-workspace-fusion'")
+    fused = fused.replace(
+        "      inject: ['slots', 'sessions', 'workspaces', 'locale', 'uiWorkspace'],\n      apply,\n",
+        "      inject: ['slots', 'sessions', 'workspaces', 'locale', 'uiWorkspace'],\n      apply: fusionApply,\n",
+    )
+    assert 'apply: fusionApply,' in fused, 'fusionApply not wired'
+    assert 'let __fusionCodingApply;' in fused, 'outer binding missing'
+
+    # Match the shipped artefact's newline convention (the upstream better bundle is CRLF).
+    if "\r\n" in BETTER.read_text(encoding="utf-8"):
+        fused = fused.replace("\n", "\r\n")
+    OUT.write_text(fused, encoding="utf-8", newline="")
+    print("wrote", OUT, len(fused), "chars (LF-normalised:", len(fused.replace("\r\n", "\n")), ")")
+
+    # ---- 6. normalise the two package-local chunks (review B1) ----------------
+    for name, src_path in BETTER_CHUNKS.items():
+        upstream_text = read_upstream(src_path)
+        chunk = rewrite_chunk(upstream_text, name)
+        assert chunk != upstream_text, f"{name} unchanged"
+        assert ("id: '%s'" % OLD_ID) not in chunk, f"{name} still registers old id"
+        dest = SRC / name
+        dest.write_text(chunk, encoding="utf-8", newline="")
+        print("wrote", dest, len(chunk), "chars")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
