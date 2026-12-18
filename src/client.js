@@ -3729,7 +3729,7 @@ window.__ModuleLoader__.load({
             E('span', { className: 'bw-glow-value' }, strokeWidth + 'px'),
           ),
         ),
-        E('div', { className: 'bw-field' },
+        stroke ? E('div', { className: 'bw-field' },
           t('custom.strokeColor'),
           E('div', { className: 'bw-dialog-input-row' },
             E('button', {
@@ -3755,7 +3755,7 @@ window.__ModuleLoader__.load({
             }),
           ),
           E('div', { className: 'bw-hint' }, t('custom.stroke.hint')),
-        ),
+        ) : null,
           ),
         ),
         // fusion: section 2/3 — the row glyph: its colour (every row kind) and

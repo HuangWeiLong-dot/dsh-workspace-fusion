@@ -806,13 +806,20 @@ APPEARANCE_RGB_CLOSE_NEW = (
 # strokeColor field ends with its hint; that is the last Text control, so the
 # Text section closes right after it and the Icon section opens before the
 # icon-colour field injected by the iconColor patch.
+#
+# The outline-colour field is also gated on `stroke`: an outline that is switched
+# off paints nothing, so offering its colour is noise (and a third full swatch
+# row in a dialog that is already long). This is PURE RENDER-TIME gating — the
+# draft still keeps `strokeColor` untouched, nothing is reset, and switching the
+# outline back on restores exactly the value the user had. No state is added, so
+# there is nothing that can desync from the commit path.
 APPEARANCE_ICON_HEAD_OLD = (
     "          E('div', { className: 'bw-hint' }, t('custom.stroke.hint')),\n"
     "        ),\n"
 )
 APPEARANCE_ICON_HEAD_NEW = (
     "          E('div', { className: 'bw-hint' }, t('custom.stroke.hint')),\n"
-    "        ),\n"
+    "        ) : null,\n"
     "          ),\n"
     "        ),\n"
     "        // fusion: section 2/3 — the row glyph: its colour (every row kind) and\n"
@@ -820,6 +827,23 @@ APPEARANCE_ICON_HEAD_NEW = (
     "        E('div', { className: 'bw-section' },\n"
     "          E('div', { className: 'bw-section-title' }, t('custom.section.icon')),\n"
     "          E('div', { className: 'bw-section-body' },\n"
+)
+
+# The opening half of the same gate. It has to be a SEPARATE patch: the field's
+# body (the Auto button, the preset swatches and the colour input) sits between
+# the field's opening line and its closing hint, so one anchor cannot reach both
+# ends without swallowing that body. The two anchors together turn
+#   E('div', { className: 'bw-field' }, t('custom.strokeColor'), ...body..., hint),
+# into
+#   stroke ? E('div', ...same body...) : null,
+# which is the only change; the body is byte-identical.
+APPEARANCE_STROKE_GATE_OLD = (
+    "        E('div', { className: 'bw-field' },\n"
+    "          t('custom.strokeColor'),\n"
+)
+APPEARANCE_STROKE_GATE_NEW = (
+    "        stroke ? E('div', { className: 'bw-field' },\n"
+    "          t('custom.strokeColor'),\n"
 )
 
 # The icon colour field (injected by the iconColor patch) precedes the icon
@@ -864,6 +888,7 @@ APPEARANCE_IA_PATCHES = [
     (APPEARANCE_RGB_OLD, APPEARANCE_RGB_NEW, "appearance rgb disclosure"),
     (APPEARANCE_RGB_CLOSE_OLD, APPEARANCE_RGB_CLOSE_NEW, "appearance rgb disclosure close"),
     (APPEARANCE_ICON_HEAD_OLD, APPEARANCE_ICON_HEAD_NEW, "appearance icon section head"),
+    (APPEARANCE_STROKE_GATE_OLD, APPEARANCE_STROKE_GATE_NEW, "appearance outline colour gate"),
     (APPEARANCE_PREVIEW_HEAD_OLD, APPEARANCE_PREVIEW_HEAD_NEW, "appearance preview section head"),
     (APPEARANCE_TAIL_OLD, APPEARANCE_TAIL_NEW, "appearance tail close"),
 ]
@@ -884,10 +909,17 @@ APPEARANCE_CSS_NEW = (
 APPEARANCE_SECTION_CSS_OLD = "      '.bw-appearance{display:flex;flex-direction:column;gap:10px}',\n"
 APPEARANCE_SECTION_CSS_NEW = (
     "      '.bw-appearance{display:flex;flex-direction:column;gap:16px}',\n"
+    "      // fusion: .bw-field is the leaf container of every one of the 11 controls,\n"
+    "      // and it sits inside the section flex columns. Without min-width:0 a\n"
+    "      // flex item refuses to shrink below its content's min-content width,\n"
+    "      // which is what lets a wide row push the column past the visible box.\n"
+    "      '.bw-field{min-width:0}',\n"
     "      '.bw-section{display:flex;flex-direction:column;gap:10px;min-width:0}',\n"
-    "      '.bw-section + .bw-section{padding-top:14px;border-top:1px solid var(--dsw-alias-border-l1,rgba(127,127,127,.22))}',\n"
-    "      '.bw-section-title{font-size:11px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;"
-    "color:var(--dsw-alias-label-tertiary,#9a9a9a);line-height:1.4}',\n"
+    "      // The divider is the main cue that the 11 controls are not one flat\n"
+    "      // column, so it is a real 1px line at the stronger border level.\n"
+    "      '.bw-section + .bw-section{padding-top:14px;border-top:1px solid var(--dsw-alias-border-l2,rgba(127,127,127,.3))}',\n"
+    "      '.bw-section-title{font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;"
+    "color:var(--dsw-alias-label-secondary,#b8b8b8);line-height:1.4}',\n"
     "      '.bw-section-body{display:flex;flex-direction:column;gap:12px;min-width:0}',\n"
     "      '.bw-rgb-details{min-width:0}',\n"
     "      '.bw-rgb-summary{cursor:pointer;font-size:11px;color:var(--dsw-alias-label-quaternary,#8a8a8a);"
@@ -902,12 +934,37 @@ APPEARANCE_SECTION_CSS_NEW = (
 
 APPEARANCE_MODAL_CSS_OLD = (
     "      '.bw-modal-body{display:flex;flex-direction:column;gap:10px;min-width:300px;max-width:380px;box-sizing:border-box}',\n"
+    "      // issue #10: Modal \u9ad8\u5ea6\u5951\u7ea6 \u2014 \u5361\u7247\u6309 Modal \u7684 padding box \u9650\u9ad8,\u8d85\u9ad8\u5185\u5bb9\u6eda contentClassName \u533a\n"
+    "      // (\u5b98\u65b9 RiskConfirmation \u540c\u6b3e\u8303\u5f0f;.dialog \u4e3a overflow:hidden,\u4e0d\u9650\u9ad8\u5219\u4e0a\u4e0b\u88ab\u88c1)\n"
+    "      '.bw-custom-dialog{max-height:100%}',\n"
 )
+# Width belongs on the Modal CARD, not on its content body.
+#
+# The earlier revision put `width:min(440px,...)` on `.bw-custom-dialog
+# .bw-modal-body`. But the body's visible width is decided by the host's
+# contentClassName box (`.bw-custom-scroll`), which is sized by the card; a
+# body wider than that box simply overflows and is clipped on the right. That
+# single mistake produced every clipping symptom (icon colour swatches, the
+# truncated hint, the half-cut icon grid column) because all three lay out
+# against a width ~60px wider than what was actually visible.
+#
+# So the cap moves to `.bw-custom-dialog` itself — the same element that
+# already carries the max-height contract — and the body keeps no width at
+# all, so it can never exceed the box it scrolls inside.
 APPEARANCE_MODAL_CSS_NEW = (
     "      '.bw-modal-body{display:flex;flex-direction:column;gap:10px;min-width:300px;max-width:380px;box-sizing:border-box}',\n"
-    "      // fusion: the Customize dialog is the only body that needs the wider cap;\n"
-    "      // it stays fluid (width:100% + a cap) so a narrow window still reflows.\n"
-    "      '.bw-custom-dialog .bw-modal-body{width:min(440px,calc(100vw - 64px));max-width:440px;gap:0}',\n"
+    "      // issue #10: Modal \u9ad8\u5ea6\u5951\u7ea6 \u2014 \u5361\u7247\u6309 Modal \u7684 padding box \u9650\u9ad8,\u8d85\u9ad8\u5185\u5bb9\u6eda contentClassName \u533a\n"
+    "      // (\u5b98\u65b9 RiskConfirmation \u540c\u6b3e\u8303\u5f0f;.dialog \u4e3a overflow:hidden,\u4e0d\u9650\u9ad8\u5219\u4e0a\u4e0b\u88ab\u88c1)\n"
+    "      // fusion: the wider cap belongs on the CARD (same element as the\n"
+    "      // max-height contract). The body must never carry a width of its own:\n"
+    "      // it lives inside the host's contentClassName box, so any fixed width\n"
+    "      // there is clipped on the right instead of widening the dialog.\n"
+    "      // The cap is min(440px, 100vw - 64px) so a narrow window shrinks the card\n"
+    "      // instead of overflowing it. The body's own 380px cap is lifted for this\n"
+    "      // dialog only; with no width/max-width of its own it stays a plain block\n"
+    "      // child and therefore always exactly as wide as the scroll box.\n"
+    "      '.bw-custom-dialog{width:min(440px,calc(100vw - 64px));max-width:440px;max-height:100%}',\n"
+    "      '.bw-custom-dialog .bw-modal-body{max-width:none;gap:0}',\n"
 )
 
 APPEARANCE_CSS_PATCHES = [

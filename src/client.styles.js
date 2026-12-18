@@ -282,19 +282,32 @@ window.__ModuleLoader__.load({
       '.bw-rail-btn:hover{background:color-mix(in srgb,#000 12%,transparent);color:var(--dsw-alias-label-primary,#e6e6e6)}',
       'body:not([data-ds-dark-theme]) .bw-rail-btn:hover{background:color-mix(in srgb,#fff 12%,transparent)}',
       '.bw-modal-body{display:flex;flex-direction:column;gap:10px;min-width:300px;max-width:380px;box-sizing:border-box}',
-      // fusion: the Customize dialog is the only body that needs the wider cap;
-      // it stays fluid (width:100% + a cap) so a narrow window still reflows.
-      '.bw-custom-dialog .bw-modal-body{width:min(440px,calc(100vw - 64px));max-width:440px;gap:0}',
       // issue #10: Modal 高度契约 — 卡片按 Modal 的 padding box 限高,超高内容滚 contentClassName 区
       // (官方 RiskConfirmation 同款范式;.dialog 为 overflow:hidden,不限高则上下被裁)
-      '.bw-custom-dialog{max-height:100%}',
+      // fusion: the wider cap belongs on the CARD (same element as the
+      // max-height contract). The body must never carry a width of its own:
+      // it lives inside the host's contentClassName box, so any fixed width
+      // there is clipped on the right instead of widening the dialog.
+      // The cap is min(440px, 100vw - 64px) so a narrow window shrinks the card
+      // instead of overflowing it. The body's own 380px cap is lifted for this
+      // dialog only; with no width/max-width of its own it stays a plain block
+      // child and therefore always exactly as wide as the scroll box.
+      '.bw-custom-dialog{width:min(440px,calc(100vw - 64px));max-width:440px;max-height:100%}',
+      '.bw-custom-dialog .bw-modal-body{max-width:none;gap:0}',
       '.bw-custom-scroll{min-height:0;overflow-y:auto;overscroll-behavior:contain}',
       '@supports (height:100dvh){.bw-custom-dialog{max-height:calc(100dvh - 48px)}}',
       '.bw-field{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--dsw-alias-label-secondary,#b8b8b8)}',
       '.bw-appearance{display:flex;flex-direction:column;gap:16px}',
+      // fusion: .bw-field is the leaf container of every one of the 11 controls,
+      // and it sits inside the section flex columns. Without min-width:0 a
+      // flex item refuses to shrink below its content's min-content width,
+      // which is what lets a wide row push the column past the visible box.
+      '.bw-field{min-width:0}',
       '.bw-section{display:flex;flex-direction:column;gap:10px;min-width:0}',
-      '.bw-section + .bw-section{padding-top:14px;border-top:1px solid var(--dsw-alias-border-l1,rgba(127,127,127,.22))}',
-      '.bw-section-title{font-size:11px;font-weight:600;letter-spacing:.04em;text-transform:uppercase;color:var(--dsw-alias-label-tertiary,#9a9a9a);line-height:1.4}',
+      // The divider is the main cue that the 11 controls are not one flat
+      // column, so it is a real 1px line at the stronger border level.
+      '.bw-section + .bw-section{padding-top:14px;border-top:1px solid var(--dsw-alias-border-l2,rgba(127,127,127,.3))}',
+      '.bw-section-title{font-size:11px;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--dsw-alias-label-secondary,#b8b8b8);line-height:1.4}',
       '.bw-section-body{display:flex;flex-direction:column;gap:12px;min-width:0}',
       '.bw-rgb-details{min-width:0}',
       '.bw-rgb-summary{cursor:pointer;font-size:11px;color:var(--dsw-alias-label-quaternary,#8a8a8a);list-style:none;width:max-content;padding:2px 0;border-radius:var(--dsw-radius-xs,4px)}',
