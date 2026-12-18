@@ -306,9 +306,11 @@ WT_BROWSER_HOOKS = r"""
 
 WT_NEST_BLOCK = r"""
       /* ---- fusion: native git worktrees, nested under their project ---- */
-      // Starting a new session in a worktree goes straight to the official
-      // session-create entry with an explicit `cwd`. It must NOT register the
-      // path as a workspace: the worktree row stays virtual, never a workspace.
+      // Starting a new session in a worktree first makes that path a formal
+      // workspace (reusing an existing one with the same normalized path), then
+      // uses the official startSession(workspaceId) entry. That binds the
+      // session to a workspace (no "choose your folder/workspace" prompt) and
+      // lets the official workspace row replace the virtual worktree row.
       const startWorktreeSession = (wt) => {
         const errorDetail = (value) => {
           if (!value) return ''
@@ -324,23 +326,48 @@ WT_NEST_BLOCK = r"""
           // Visible feedback: the browser already owns an error modal.
           setErrorText(t('wt.session.createFailed', { detail: errorDetail(value) || 'unknown error' }))
         }
-        // Use the official client `sessions` service (ctx.get('sessions')).
-        // sessions.create({cwd}) runs manager.create + projectList and returns
-        // the new sessionId string; on failure it throws (SessionCreateError).
-        // Read it through the getter prop: the slot renderer caches injects.
-        let sessionsService = null
-        try { sessionsService = typeof sessionsFaceOf === 'function' ? sessionsFaceOf() : null } catch (error) { sessionsService = null }
-        if (!sessionsService || typeof sessionsService.create !== 'function') {
-          fail('sessions.create unavailable')
+        if (!wt || typeof wt.path !== 'string' || wt.path === '') {
+          fail('missing worktree path')
+          return
+        }
+        if (typeof startSession !== 'function') {
+          fail('startSession unavailable')
+          return
+        }
+        const wanted = fusionWtNorm(wt.path)
+        const existing = (items || []).find((w) => w && fusionWtNorm(w.path) === wanted)
+        const launch = (workspaceId) => {
+          if (workspaceId === undefined || workspaceId === null) { fail('missing workspaceId'); return }
+          Promise.resolve()
+            .then(() => startSession(workspaceId))
+            .catch((error) => fail(error))
+        }
+        if (existing) {
+          if (existing.workspaceId === undefined || existing.workspaceId === null) { fail('existing workspace has no workspaceId'); return }
+          launch(existing.workspaceId)
+          return
+        }
+        if (typeof createWorkspace !== 'function') {
+          fail('createWorkspace unavailable')
           return
         }
         Promise.resolve()
-          .then(() => sessionsService.create({ cwd: wt.path }))
-          .then((sessionId) => {
-            if (typeof sessionId !== 'string' || sessionId === '') { fail('missing sessionId'); return }
-            // `open` is the injected uiWorkspace.openSession wrapper.
-            if (typeof open === 'function') open(sessionId)
-            else fail('openSession unavailable')
+          .then(() => createWorkspace({ path: wt.path }))
+          .then((workspace) => {
+            if (workspace && workspace.ok === false) { fail(workspace.error || workspace); return }
+            const nested = workspace && workspace.workspace
+            const value = workspace && workspace.value
+            const workspaceId = workspace && workspace.workspaceId !== undefined && workspace.workspaceId !== null
+              ? workspace.workspaceId
+              : nested && nested.workspaceId !== undefined && nested.workspaceId !== null
+                ? nested.workspaceId
+                : value && value.workspaceId !== undefined && value.workspaceId !== null
+                  ? value.workspaceId
+                  : value && value.workspace && value.workspace.workspaceId !== undefined && value.workspace.workspaceId !== null
+                    ? value.workspace.workspaceId
+                    : undefined
+            if (workspaceId === undefined) { fail(workspace || 'createWorkspace returned no workspaceId'); return }
+            launch(workspaceId)
           })
           .catch((error) => fail(error))
       }
@@ -1399,8 +1426,8 @@ def apply_session_icon_patch(better: str) -> str:
 #   - workspace branch (repo-info), worktree "current" marker;
 #   - worktree-only GitHub-style labels with auto branch-prefix defaults and
 #     a manual override stored in the worktree styling entry (`labels`);
-#   - worktree new-session uses sessions.create({cwd}) and open() — no
-#     createWorkspace / workspace registration;
+#   - worktree new-session ensures the path is a formal workspace (reuse
+#     existing or createWorkspace) and calls startSession(workspaceId);
 #   - worktree expansion shows its sessions instead of the old detail row.
 # Labels ride the existing styling entry without touching the appearance data
 # model; CustomizeDialog merges them back on commit.
@@ -1549,19 +1576,14 @@ WORKTREE_MANAGEMENT_PATCHES = [
         "        worktreeFace,\n"
         "        contextMenuFaceOf, setMenuBridge,\n",
         "        worktreeFace,\n"
-        "        sessionsFaceOf,\n"
         "        contextMenuFaceOf, setMenuBridge,\n",
         "browser remote prop",
     ),
     (
         "        startSession: (workspaceId) => { uiWorkspace.startSession(workspaceId) },\n"
         "        open: (sessionId) => { uiWorkspace.openSession(sessionId) },\n",
-        "        startSession: (workspaceId) => { uiWorkspace.startSession(workspaceId) },\n"
-        "        open: (sessionId) => { uiWorkspace.openSession(sessionId) },\n"
-        "        // fusion: worktree new-session uses the official client sessions\n"
-        "        // service (create({cwd}) -> sessionId string; projectList included).\n"
-        "        // Getter form: the slot renderer caches the inject result.\n"
-        "        sessionsFaceOf: () => sessions,\n",
+        "        startSession: (workspaceId) => uiWorkspace.startSession(workspaceId),\n"
+        "        open: (sessionId) => { uiWorkspace.openSession(sessionId) },\n",
         "browser inject remote",
     ),
 ]
