@@ -107,7 +107,6 @@ export const Config = Schema === null
     statusPulse: Schema.boolean().default(true).volatile(),
     styling: Schema.dict(Schema.any()).default({}).volatile(),
     appearance: Schema.dict(Schema.any()).default({}).volatile(),
-    worktreeRoots: Schema.array(Schema.string()).default([]).volatile(),
   })
 
 export const name = 'dsh-workspace-fusion'

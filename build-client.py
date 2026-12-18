@@ -48,10 +48,8 @@ What the script does to client.js (all mechanical, byte-range based, verified by
 import sys
 from pathlib import Path
 
-import yaml
-
 PKG = Path(__file__).resolve().parent
-ROOT = PKG.parent                      # kept for SRC / PATCH_YML (unchanged)
+ROOT = PKG.parent                      # kept for SRC (unchanged)
 BETTER = PKG / "_ref" / "better-workspace" / "src" / "client.js"
 BETTER_CHUNKS = {
     "client.styles.js": PKG / "_ref" / "better-workspace" / "src" / "client.styles.js",
@@ -60,7 +58,6 @@ BETTER_CHUNKS = {
 CODING = PKG / "_ref" / "coding-workspace" / "package" / "lib" / "client.js"
 SRC = ROOT / "dsh-workspace-fusion" / "src"
 OUT = SRC / "client.js"
-PATCH_YML = ROOT / "dsh-workspace-fusion" / "cordis.patch.yml"
 
 OLD_ID = "dsh-better-workspace"
 NEW_ID = "dsh-workspace-fusion"
@@ -108,19 +105,12 @@ WT_MODULE_BLOCK = r"""
     // directly. Nothing here mutates the official `workspaces` snapshot: the
     // rows are virtual and deduplicated against registered workspace paths.
     let fusionWorktreeFace = null
-    // Configured repository roots (cordis.patch.yml `worktreeRoots` of the
-    // `workspace-fusion` row), injected at BUILD time from that YAML file.
-    // The host route /dsh-coding-workspace/git-worktrees resolves the given
-    // directory to its repo root with `git rev-parse --show-toplevel` and
-    // never scans sub-directories, so every configured entry must itself be
-    // a repository root. The list complements the registered workspace
-    // paths: a repo the user never opened as a workspace still has worktrees
-    // worth listing.
-    const FUSION_WORKTREE_ROOTS = __FUSION_WORKTREE_ROOTS__
-    // Live override of the same list, read from the host ConfigForm of the
-    // `workspace-fusion` row (the profile patch may add `worktreeRoots` to
-    // that row's config). Empty when the host has no such form.
-    let fusionWorktreeLiveRoots = []
+    // The inventory is derived from REGISTERED WORKSPACES ONLY: a project is
+    // never scanned unless the user added it to the workspace list. The host
+    // route /dsh-coding-workspace/git-worktrees resolves the given directory
+    // to its repo root with `git rev-parse --show-toplevel` and never scans
+    // sub-directories, so a registered workspace path is enough to enumerate
+    // its repo's worktrees.
     const FUSION_EMPTY_WT = { loading: false, items: [], roots: [], error: null, at: 0 }
 
     const fusionWtNorm = (p) => String(p || '')
@@ -140,10 +130,11 @@ WT_MODULE_BLOCK = r"""
       const emit = () => {
         for (const listener of listeners) { try { listener() } catch (error) { /* one bad listener never blocks the rest */ } }
       }
-      // Roots = configured repo roots (cordis.patch.yml `worktreeRoots`) ∪
-      // registered workspace paths. The route resolves any in-repo directory
-      // to its repo root, so a registered workspace path inside a repo is
-      // enough to enumerate that repo's worktrees.
+      // Roots = registered workspace paths, and nothing else. The route
+      // resolves any in-repo directory to its repo root, so a registered
+      // workspace path inside a repo is enough to enumerate that repo's
+      // worktrees. With no registered workspace there is no root and
+      // refresh() issues no request at all.
       const rootsOf = () => {
         const src = workspacesService && workspacesService.list
         const snap = src && typeof src.getSnapshot === 'function' ? src.getSnapshot() : null
@@ -156,8 +147,6 @@ WT_MODULE_BLOCK = r"""
           seen.add(key)
           out.push(p)
         }
-        for (const root of FUSION_WORKTREE_ROOTS) push(root)
-        for (const root of fusionWorktreeLiveRoots) push(root)
         if (snap && Array.isArray(snap.ids) && snap.byId && typeof snap.byId === 'object') {
           for (const id of snap.ids) { const w = snap.byId[id]; if (w) push(w.path) }
         } else if (snap && Array.isArray(snap.items)) {
@@ -240,40 +229,6 @@ WT_APPLY_BLOCK = r"""
       } catch (error) {
         console.warn('[dsh-workspace-fusion] worktree inventory failed to start', error)
         fusionWorktreeFace = null
-      }
-      // fusion: live `worktreeRoots` override from the host ConfigForm of the
-      // `workspace-fusion` row. The build-time constant carries the package
-      // default; a profile patch that lists MORE repo roots on that row
-      // reaches the browser only through this form, so read it once the
-      // configForms service arrives and refresh the inventory when it does.
-      try {
-        if (ctx && typeof ctx.inject === 'function') {
-          ctx.inject(['configForms'], (fctx) => {
-            try {
-              const forms = fctx && fctx.configForms
-              const form = forms && typeof forms.get === 'function' ? forms.get('workspace-fusion') : null
-              if (!form || typeof form.getSnapshot !== 'function') return
-              const read = () => {
-                const snap = form.getSnapshot()
-                const value = snap && snap.value && typeof snap.value === 'object' ? snap.value : null
-                const roots = value && Array.isArray(value.worktreeRoots) ? value.worktreeRoots : []
-                fusionWorktreeLiveRoots = roots
-                  .filter((r) => typeof r === 'string' && r !== '')
-                  .map((r) => r.trim())
-                  .filter(Boolean)
-                if (fusionWorktreeFace && typeof fusionWorktreeFace.refresh === 'function') {
-                  void fusionWorktreeFace.refresh()
-                }
-              }
-              read()
-              if (typeof form.subscribe === 'function') form.subscribe(read)
-            } catch (error) {
-              console.warn('[dsh-workspace-fusion] worktreeRoots config read failed', error)
-            }
-          })
-        }
-      } catch (error) {
-        console.warn('[dsh-workspace-fusion] worktreeRoots config wiring failed', error)
       }
 """
 
@@ -374,6 +329,12 @@ WT_ROWS_BLOCK = r"""
             subLabel: wt.path,
             custStyle: rowStyleOf(key),
             iconMode: (styleEntry(key) || {}).icon || 'solid',
+            // fusion: git-specific glyph so a worktree row never reads as a
+            // plain workspace row. Passed ONLY when the user has not picked
+            // an icon for this row, so better-workspace's per-row icon
+            // customisation keeps winning; the row falls back to the normal
+            // glyph when the host has no such icon.
+            gitIcon: (styleEntry(key) || {}).icon ? undefined : 'IconBranchOutline16',
             pulse,
             newSessionLabel: t('session.new'),
             t,
@@ -440,8 +401,27 @@ def apply_worktree_patch(better: str) -> str:
     # 6. WorkspaceRow: optional secondary path label (existing row styling)
     row_sig = "hoverBody, dataRowKey, t, ot, useContextMenu, useContextMenuOpener, useContextMenuTarget, renderFactorySlot })"
     out = once(out, row_sig,
-               "hoverBody, dataRowKey, subLabel, t, ot, useContextMenu, useContextMenuOpener, useContextMenuTarget, renderFactorySlot })",
-               "WorkspaceRow signature")
+                "hoverBody, dataRowKey, subLabel, gitIcon, t, ot, useContextMenu, useContextMenuOpener, useContextMenuTarget, renderFactorySlot })",
+                "WorkspaceRow signature")
+    # fusion: optional git glyph for worktree rows (never for plain workspace
+    # rows, which pass no gitIcon). icon() returns null for an unknown name,
+    # so a host without the icon renders the plain row instead of throwing.
+    # The anchor spans iconEl + iconChild so it matches WorkspaceRow only
+    # (FolderRow builds the same iconChild from `expanded`).
+    icon_block = (
+        "      const iconEl = iconOf(iconMode, sessionsOpen)\n"
+        "      const iconChild = pulse\n"
+        "        ? E(PulseGlow, { state: pulse }, iconEl || (typeof ui.StateDot === 'function' ? E(ui.StateDot, { state: pulse, size: 10 }) : null))\n"
+        "        : iconEl\n"
+    )
+    out = once(out, icon_block,
+                "      const iconEl = iconOf(iconMode, sessionsOpen)\n"
+                "      const gitIconEl = typeof gitIcon === 'string' && gitIcon !== '' ? icon(gitIcon, 16) : null\n"
+                "      const rowIconEl = gitIconEl || iconEl\n"
+                "      const iconChild = pulse\n"
+                "        ? E(PulseGlow, { state: pulse }, rowIconEl || (typeof ui.StateDot === 'function' ? E(ui.StateDot, { state: pulse, size: 10 }) : null))\n"
+                "        : rowIconEl\n",
+                "WorkspaceRow git icon")
     label_line = "        E('span', { className: cls('bw-row-label', '_title', pulse && custStyle && custStyle.textShadow && 'bw-pulse-text'), title: workspace.title || workspace.leaf }, workspace.leaf),\n"
     sub_label_line = (
         "        subLabel ? E('span', {\n"
@@ -453,66 +433,7 @@ def apply_worktree_patch(better: str) -> str:
     # 7. render rows at root, before the empty-state check
     out = once(out, "      const isEmpty = bodyRows.length === 0",
                WT_ROWS_BLOCK + "\n      const isEmpty = bodyRows.length === 0", "root rows")
-    # 8. inject the configured repo roots as a build-time constant
-    roots_literal = js_string_list(configured_worktree_roots())
-    assert out.count("__FUSION_WORKTREE_ROOTS__") == 1, "worktree roots placeholder"
-    out = out.replace("__FUSION_WORKTREE_ROOTS__", roots_literal)
     return out
-
-
-def configured_worktree_roots() -> list:
-    """Read `worktreeRoots` from the package's own cordis.patch.yml row.
-
-    The row id is `workspace-fusion`; a user profile may override the same
-    field in its own patch, but the package default is what the built bundle
-    ships with (the browser half cannot read the profile patch itself).
-    """
-    try:
-        document = yaml.safe_load(PATCH_YML.read_text(encoding="utf-8"))
-    except Exception as error:  # pragma: no cover - defensive
-        print("warning: could not read %s: %s" % (PATCH_YML, error))
-        return []
-    rows = []
-    if isinstance(document, list):
-        rows = list(document)
-    elif isinstance(document, dict):
-        rows = list(document.get("insert") or [])
-    # The patch file's own shape is `- insert: [ {id, name, config}, ... ]`,
-    # so flatten one level of `insert` lists into the row list.
-    flat = []
-    for row in rows:
-        if isinstance(row, dict) and isinstance(row.get("insert"), list):
-            flat.extend(row["insert"])
-        else:
-            flat.append(row)
-    rows = flat
-    for row in rows:
-        if not isinstance(row, dict):
-            continue
-        if row.get("id") != "workspace-fusion":
-            continue
-        config = row.get("config")
-        if not isinstance(config, dict):
-            return []
-        roots = config.get("worktreeRoots")
-        if not isinstance(roots, list):
-            return []
-        return [str(r) for r in roots if isinstance(r, str) and r.strip() != ""]
-    return []
-
-
-def js_string_list(values: list) -> str:
-    """Render a Python string list as a JavaScript array literal."""
-    parts = []
-    for value in values:
-        escaped = (
-            value.replace("\\", "\\\\")
-            .replace("'", "\\'")
-            .replace("\n", "\\n")
-            .replace("\r", "\\r")
-        )
-        parts.append("'" + escaped + "'")
-    return "[" + ", ".join(parts) + "]"
 
 
 def apply_form_id_patch(better: str) -> str:

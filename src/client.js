@@ -2719,7 +2719,7 @@ window.__ModuleLoader__.load({
       )
     }
 
-    function WorkspaceRow({ workspace, depth, count, sessionsOpen, onToggle, onStart, onContextMenu, currentInside, menuOpen: menuOpenProp, dropHalf, dropInto, dragEvents, custStyle, iconMode, pulse, newSessionLabel, newSessionAria, hoverBody, dataRowKey, subLabel, t, ot, useContextMenu, useContextMenuOpener, useContextMenuTarget, renderFactorySlot }) {
+    function WorkspaceRow({ workspace, depth, count, sessionsOpen, onToggle, onStart, onContextMenu, currentInside, menuOpen: menuOpenProp, dropHalf, dropInto, dragEvents, custStyle, iconMode, pulse, newSessionLabel, newSessionAria, hoverBody, dataRowKey, subLabel, gitIcon, t, ot, useContextMenu, useContextMenuOpener, useContextMenuTarget, renderFactorySlot }) {
       const title = workspace.title || workspace.leaf
       const menuTarget = workspace.workspaceId !== undefined && workspace.path
         ? { kind: 'workspace', value: { workspaceId: workspace.workspaceId, path: String(workspace.path), displayTitle: String(title || '') } }
@@ -2754,9 +2754,11 @@ window.__ModuleLoader__.load({
         })
         : null
       const iconEl = iconOf(iconMode, sessionsOpen)
+      const gitIconEl = typeof gitIcon === 'string' && gitIcon !== '' ? icon(gitIcon, 16) : null
+      const rowIconEl = gitIconEl || iconEl
       const iconChild = pulse
-        ? E(PulseGlow, { state: pulse }, iconEl || (typeof ui.StateDot === 'function' ? E(ui.StateDot, { state: pulse, size: 10 }) : null))
-        : iconEl
+        ? E(PulseGlow, { state: pulse }, rowIconEl || (typeof ui.StateDot === 'function' ? E(ui.StateDot, { state: pulse, size: 10 }) : null))
+        : rowIconEl
       let row = E('div', {
         // v0.36.4: workspace rows open the same empty reorder slot a group
         // row does (the official 12px insert line alone read as "没撑开").
@@ -7347,6 +7349,12 @@ window.__ModuleLoader__.load({
             subLabel: wt.path,
             custStyle: rowStyleOf(key),
             iconMode: (styleEntry(key) || {}).icon || 'solid',
+            // fusion: git-specific glyph so a worktree row never reads as a
+            // plain workspace row. Passed ONLY when the user has not picked
+            // an icon for this row, so better-workspace's per-row icon
+            // customisation keeps winning; the row falls back to the normal
+            // glyph when the host has no such icon.
+            gitIcon: (styleEntry(key) || {}).icon ? undefined : 'IconBranchOutline16',
             pulse,
             newSessionLabel: t('session.new'),
             t,
@@ -8420,19 +8428,12 @@ window.__ModuleLoader__.load({
     // directly. Nothing here mutates the official `workspaces` snapshot: the
     // rows are virtual and deduplicated against registered workspace paths.
     let fusionWorktreeFace = null
-    // Configured repository roots (cordis.patch.yml `worktreeRoots` of the
-    // `workspace-fusion` row), injected at BUILD time from that YAML file.
-    // The host route /dsh-coding-workspace/git-worktrees resolves the given
-    // directory to its repo root with `git rev-parse --show-toplevel` and
-    // never scans sub-directories, so every configured entry must itself be
-    // a repository root. The list complements the registered workspace
-    // paths: a repo the user never opened as a workspace still has worktrees
-    // worth listing.
-    const FUSION_WORKTREE_ROOTS = ['A:\\GITHUB_MY_REP\\InputA']
-    // Live override of the same list, read from the host ConfigForm of the
-    // `workspace-fusion` row (the profile patch may add `worktreeRoots` to
-    // that row's config). Empty when the host has no such form.
-    let fusionWorktreeLiveRoots = []
+    // The inventory is derived from REGISTERED WORKSPACES ONLY: a project is
+    // never scanned unless the user added it to the workspace list. The host
+    // route /dsh-coding-workspace/git-worktrees resolves the given directory
+    // to its repo root with `git rev-parse --show-toplevel` and never scans
+    // sub-directories, so a registered workspace path is enough to enumerate
+    // its repo's worktrees.
     const FUSION_EMPTY_WT = { loading: false, items: [], roots: [], error: null, at: 0 }
 
     const fusionWtNorm = (p) => String(p || '')
@@ -8452,10 +8453,11 @@ window.__ModuleLoader__.load({
       const emit = () => {
         for (const listener of listeners) { try { listener() } catch (error) { /* one bad listener never blocks the rest */ } }
       }
-      // Roots = configured repo roots (cordis.patch.yml `worktreeRoots`) ∪
-      // registered workspace paths. The route resolves any in-repo directory
-      // to its repo root, so a registered workspace path inside a repo is
-      // enough to enumerate that repo's worktrees.
+      // Roots = registered workspace paths, and nothing else. The route
+      // resolves any in-repo directory to its repo root, so a registered
+      // workspace path inside a repo is enough to enumerate that repo's
+      // worktrees. With no registered workspace there is no root and
+      // refresh() issues no request at all.
       const rootsOf = () => {
         const src = workspacesService && workspacesService.list
         const snap = src && typeof src.getSnapshot === 'function' ? src.getSnapshot() : null
@@ -8468,8 +8470,6 @@ window.__ModuleLoader__.load({
           seen.add(key)
           out.push(p)
         }
-        for (const root of FUSION_WORKTREE_ROOTS) push(root)
-        for (const root of fusionWorktreeLiveRoots) push(root)
         if (snap && Array.isArray(snap.ids) && snap.byId && typeof snap.byId === 'object') {
           for (const id of snap.ids) { const w = snap.byId[id]; if (w) push(w.path) }
         } else if (snap && Array.isArray(snap.items)) {
@@ -8584,40 +8584,6 @@ window.__ModuleLoader__.load({
       } catch (error) {
         console.warn('[dsh-workspace-fusion] worktree inventory failed to start', error)
         fusionWorktreeFace = null
-      }
-      // fusion: live `worktreeRoots` override from the host ConfigForm of the
-      // `workspace-fusion` row. The build-time constant carries the package
-      // default; a profile patch that lists MORE repo roots on that row
-      // reaches the browser only through this form, so read it once the
-      // configForms service arrives and refresh the inventory when it does.
-      try {
-        if (ctx && typeof ctx.inject === 'function') {
-          ctx.inject(['configForms'], (fctx) => {
-            try {
-              const forms = fctx && fctx.configForms
-              const form = forms && typeof forms.get === 'function' ? forms.get('workspace-fusion') : null
-              if (!form || typeof form.getSnapshot !== 'function') return
-              const read = () => {
-                const snap = form.getSnapshot()
-                const value = snap && snap.value && typeof snap.value === 'object' ? snap.value : null
-                const roots = value && Array.isArray(value.worktreeRoots) ? value.worktreeRoots : []
-                fusionWorktreeLiveRoots = roots
-                  .filter((r) => typeof r === 'string' && r !== '')
-                  .map((r) => r.trim())
-                  .filter(Boolean)
-                if (fusionWorktreeFace && typeof fusionWorktreeFace.refresh === 'function') {
-                  void fusionWorktreeFace.refresh()
-                }
-              }
-              read()
-              if (typeof form.subscribe === 'function') form.subscribe(read)
-            } catch (error) {
-              console.warn('[dsh-workspace-fusion] worktreeRoots config read failed', error)
-            }
-          })
-        }
-      } catch (error) {
-        console.warn('[dsh-workspace-fusion] worktreeRoots config wiring failed', error)
       }
 
       // Host generation probe (v0.50.0 dual support). 0.3.0-rc.1 registers the

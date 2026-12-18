@@ -7,11 +7,3 @@
 - insert:
     - id: workspace-fusion
       name: 'dsh-workspace-fusion'
-      config:
-        # Repo roots whose git worktrees are listed in the left tree's
-        # "Worktrees" group. The host route /dsh-coding-workspace/git-worktrees
-        # resolves the given directory to its repo root (git rev-parse
-        # --show-toplevel) and never scans sub-directories, so every entry
-        # must be a REPOSITORY ROOT, not a parent folder.
-        worktreeRoots:
-          - 'A:\GITHUB_MY_REP\InputA'
