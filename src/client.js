@@ -3967,7 +3967,7 @@ window.__ModuleLoader__.load({
             // (issue #9: the old spelling made the icon grid a no-op).
             onChange: (patch) => setDraft((prev) => ({ ...readAppearance(prev), ...patch, icon: patch.icon || prev.icon || defaultIcon })),
             allowIcon,
-            iconDefault,
+            iconDefault: defaultIcon,
             t,
           }),
         ),

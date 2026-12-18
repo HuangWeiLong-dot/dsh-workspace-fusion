@@ -1173,7 +1173,7 @@ SESSION_ICON_PATCHES = [
         "            t,\n"
         "          }),\n",
         "            allowIcon,\n"
-        "            iconDefault,\n"
+        "            iconDefault: defaultIcon,\n"
         "            t,\n"
         "          }),\n",
         "dialog controls call",
