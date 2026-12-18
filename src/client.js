@@ -9190,7 +9190,7 @@ window.__ModuleLoader__.load({
             try {
               const forms = fctx && fctx.configForms
               if (forms && typeof forms.get === 'function') {
-                prefsScopeRef = forms.get('better-workspace')
+                prefsScopeRef = forms.get('workspace-fusion')
               }
             } catch (error) {
               console.warn('[dsh-better-workspace] configForms acquisition failed', error)
@@ -9208,7 +9208,7 @@ window.__ModuleLoader__.load({
         'plugins.bundle.config',
         {
           name: 'plugins.bundle.config',
-          key: 'dsh-better-workspace',
+          key: 'dsh-workspace-fusion',
           locale: NS,
           store: viewStore,
           // Issue #13: the settings card reads/writes through our PRIVATE store
@@ -16714,7 +16714,7 @@ function ensureEditorStyle() {
 .dshw-code .hljs-selector-class, .dshw-code .hljs-selector-attr, .dshw-code .hljs-selector-pseudo { color: #d19a66; }
 .dshw-code .hljs-title, .dshw-code .hljs-section, .dshw-code .hljs-title.function_ { color: #61afef; }
 .dshw-code .hljs-title.class_, .dshw-code .hljs-class .hljs-title, .dshw-code .hljs-built_in { color: #e5c07b; }
-.dshw-code .hljs-attr, .hljs-symbol, .dshw-code .hljs-bullet, .dshw-code .hljs-link { color: #e06c75; }
+.dshw-code .hljs-attr, .dshw-code .hljs-symbol, .dshw-code .hljs-bullet, .dshw-code .hljs-link { color: #e06c75; }
 .dshw-code .hljs-meta, .dshw-code .hljs-literal { color: #56b6c2; }
 .dshw-code .hljs-deletion { color: #e5534b; }
 .dshw-code .hljs-emphasis { font-style: italic; }
@@ -16722,7 +16722,7 @@ function ensureEditorStyle() {
 /* \u884C\u8BC4\u8BBA gutter:+ \u53F7 hover \u884C\u624D\u663E\u5F71(\u7F16\u8F91=gutter \u5217 hover,diff=\u6574\u884C hover),\u6709\u8BC4\u8BBA\u884C\u5E38\u663E\u5706\u70B9 */
 .dshw-note-add { opacity: 0; transition: opacity 120ms var(--ds-ease-in-out, ease); }
 .dshw-note-gutter:hover .dshw-note-add, .dshw-diffrow:hover .dshw-note-add, .dshw-note-add:focus-visible { opacity: 1; }
-@media (prefers-color-scheme: light) {
+body:not([data-ds-dark-theme]) {
   .dshw-code .hljs-comment, .dshw-code .hljs-quote { color: #a0a1a7; }
   .dshw-code .hljs-keyword, .dshw-code .hljs-selector-tag, .dshw-code .hljs-doctag,
   .dshw-code .hljs-formula, .dshw-code .hljs-name { color: #a626a4; }

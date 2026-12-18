@@ -50,13 +50,14 @@ from pathlib import Path
 
 import yaml
 
-ROOT = Path(__file__).resolve().parent.parent
-BETTER = ROOT / "_ref" / "better-workspace" / "src" / "client.js"
+PKG = Path(__file__).resolve().parent
+ROOT = PKG.parent                      # kept for SRC / PATCH_YML (unchanged)
+BETTER = PKG / "_ref" / "better-workspace" / "src" / "client.js"
 BETTER_CHUNKS = {
-    "client.styles.js": ROOT / "_ref" / "better-workspace" / "src" / "client.styles.js",
-    "client.locales.js": ROOT / "_ref" / "better-workspace" / "src" / "client.locales.js",
+    "client.styles.js": PKG / "_ref" / "better-workspace" / "src" / "client.styles.js",
+    "client.locales.js": PKG / "_ref" / "better-workspace" / "src" / "client.locales.js",
 }
-CODING = ROOT / "_ref" / "coding-workspace" / "package" / "lib" / "client.js"
+CODING = PKG / "_ref" / "coding-workspace" / "package" / "lib" / "client.js"
 SRC = ROOT / "dsh-workspace-fusion" / "src"
 OUT = SRC / "client.js"
 PATCH_YML = ROOT / "dsh-workspace-fusion" / "cordis.patch.yml"
@@ -514,6 +515,55 @@ def js_string_list(values: list) -> str:
     return "[" + ", ".join(parts) + "]"
 
 
+def apply_form_id_patch(better: str) -> str:
+    """P3: the fusion row owns the appearance config, not the better row.
+
+    The browser half reads its colour/glow/stroke/icon preferences from the host
+    ConfigForm of the row that actually carries them. In this package that row is
+    `workspace-fusion` (see cordis.patch.yml), so the upstream `better-workspace`
+    lookups would silently fall back to the default appearance.
+
+    Only the two exact literals below change; the ~30 `console.warn('[dsh-better-
+    workspace] ...')` log prefixes are deliberately left alone so upstream issues
+    stay greppable.
+    """
+    old_form = "forms.get('better-workspace')"
+    assert better.count(old_form) == 1, "P3 form id anchor: %d matches" % better.count(old_form)
+    out = better.replace(old_form, "forms.get('workspace-fusion')")
+
+    old_key = "key: 'dsh-better-workspace',"
+    assert out.count(old_key) == 1, "P3 bundle config key anchor: %d matches" % out.count(old_key)
+    out = out.replace(old_key, "key: 'dsh-workspace-fusion',")
+    return out
+
+
+def apply_coding_css_patch(body: str) -> str:
+    """C1 + C2: scope the leaked hljs rule, and follow the host theme signal.
+
+    C1: the dark branch of the editor stylesheet lists `.hljs-symbol` without
+    the `.dshw-code` scope, so it leaks a global colour onto the host and every
+    other plugin. The light branch below it does carry the scope, which proves
+    the dark one is a typo.
+
+    C2: the light branch is gated on `@media (prefers-color-scheme: light)`, i.e.
+    on the OS, while the better left tree uses the host's authoritative boolean
+    attribute `body[data-ds-dark-theme]` (dark = attribute present, light =
+    attribute removed). When the host theme and the OS disagree the right pane
+    paints the wrong palette, so gate on the same signal as the left tree.
+    """
+    old_symbol = ".dshw-code .hljs-attr, .hljs-symbol, .dshw-code .hljs-bullet"
+    assert body.count(old_symbol) == 1, "C1 hljs scope anchor: %d matches" % body.count(old_symbol)
+    out = body.replace(
+        old_symbol,
+        ".dshw-code .hljs-attr, .dshw-code .hljs-symbol, .dshw-code .hljs-bullet",
+    )
+
+    old_media = "@media (prefers-color-scheme: light) {"
+    assert out.count(old_media) == 1, "C2 theme signal anchor: %d matches" % out.count(old_media)
+    out = out.replace(old_media, "body:not([data-ds-dark-theme]) {")
+    return out
+
+
 def main() -> int:
     better = read_upstream(BETTER)
     coding = read_upstream(CODING)
@@ -527,6 +577,7 @@ def main() -> int:
     # Applied before the fusion splicing below; every later anchor is found by
     # exact string search, so the extra lines do not disturb steps 1-5.
     better = apply_worktree_patch(better)
+    better = apply_form_id_patch(better)
 
     # ---- 1. coding: strip its esbuild wrapper (its module/exports bindings too) —
     body = coding[len(CODING_HEAD):]
@@ -536,6 +587,9 @@ def main() -> int:
     # Strip them so the body can be re-wrapped cleanly in our IIFE below.
     assert body.startswith("\n\"use strict\";\n"), "coding body starts with use strict"
     body = body[len("\n\"use strict\";\n"):]
+
+    # ---- C1/C2: CSS leak + theme signal, on the stripped coding text ---------
+    body = apply_coding_css_patch(body)
 
     # ---- 2. neutralise coding's own sidebar.workspaces registration ----------
     needle = "ctx.slots.inject(\n    \"sidebar.workspaces\","
