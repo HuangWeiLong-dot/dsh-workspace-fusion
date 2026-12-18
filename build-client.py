@@ -496,6 +496,13 @@ WT_NEST_BLOCK = r"""
             onToggle: () => setWorktreeDetailKey(expanded ? null : key),
             onStart: () => startWorktreeSession(wt),
             rowTitle: wt.path,
+            // fusion: worktree rows show the branch as the SAME chip used by
+            // workspace rows (label = branch name, or detached head/fallback).
+            branchLabel: label,
+            // Reuse the branch-badge style shape if a worktree entry carries one;
+            // CustomizeDialog's Branch section stays workspace-only for now, so
+            // unconfigured worktree rows use the default .bw-ws-branch style.
+            branchStyle: (wtEntry || {}).branch,
             custStyle: wtCustStyle,
             iconMode: (wtEntry || {}).icon || 'solid',
             // fusion: labels exist ONLY on worktree rows. An array in the
