@@ -2963,7 +2963,7 @@ window.__ModuleLoader__.load({
       return { onPointerEnter: () => {}, onPointerLeave: () => {} }
     }
 
-    function SessionRow({ node, depth, nested, current, onOpen, onContextMenu, now, dropHalf, dragEvents, dragActive, custStyle, iconColor, breathing, sessionActions, leadingSeats, dataRowKey, selecting, selected, onSelectToggle, t, useContextMenu, useContextMenuOpener, useContextMenuTarget, renderFactorySlot }) {
+    function SessionRow({ node, depth, nested, current, onOpen, onContextMenu, now, dropHalf, dragEvents, dragActive, custStyle, iconMode, iconColor, breathing, sessionActions, leadingSeats, dataRowKey, selecting, selected, onSelectToggle, t, useContextMenu, useContextMenuOpener, useContextMenuTarget, renderFactorySlot }) {
       const title = node.leaf || node.title
       // Archived rows answer every status entry as unread-free (official
       // {...node, completed:false}) and drop the idle placeholder.
@@ -3035,8 +3035,12 @@ window.__ModuleLoader__.load({
           ? E(PulseGlow, { state: 'ongoing' }, E(ui.StateDot, { state: primary.state }))
           : E(ui.StateDot, { state: primary.state }))
         : markNode
-      const leadingSpacer = nested && !leadingMarker && !selecting
-      const hasLeading = !!leadingMarker || selecting || leadingSpacer
+      // fusion: an explicit session icon shares the leading slot. It never
+      // replaces the status dot / leading seats; they render as siblings so a
+      // running session keeps its state, and `none`/unset renders nothing.
+      const customIcon = iconMode ? iconOf(iconMode, false) : null
+      const leadingSpacer = nested && !leadingMarker && !selecting && !customIcon
+      const hasLeading = !!leadingMarker || selecting || leadingSpacer || !!customIcon
       // Official alpha.2 row-trailing strip: a list seat nested INSIDE the
       // row, between the time cell and the pin marker, hidden while the hover
       // actions show. Officially populated by the experimental worktree/PR
@@ -3173,11 +3177,18 @@ window.__ModuleLoader__.load({
             onClick: (e) => { e.stopPropagation(); if (typeof onSelectToggle === 'function') onSelectToggle(node.id) },
           }, selected ? icon('IconCheckOutlineRegular', 12) : null)
           : null,
-        leadingMarker
-          ? E('span', { className: 'bw-row-icon', title: primary ? primary.label : undefined, style: iconColor ? { color: iconColor } : undefined }, leadingMarker)
-          : leadingSpacer
-            ? E('span', { className: 'bw-row-icon', 'aria-hidden': true, style: iconColor ? { color: iconColor } : undefined })
-            : null,
+        customIcon
+          ? E('span', {
+            className: 'bw-row-icon',
+            title: primary ? primary.label : undefined,
+            // fusion: widen the cell only when the icon and a status/seat share it.
+            style: { ...(iconColor ? { color: iconColor } : null), width: 'auto', gap: '2px' },
+          }, customIcon, leadingMarker || null)
+          : leadingMarker
+            ? E('span', { className: 'bw-row-icon', title: primary ? primary.label : undefined, style: iconColor ? { color: iconColor } : undefined }, leadingMarker)
+            : leadingSpacer
+              ? E('span', { className: 'bw-row-icon', 'aria-hidden': true, style: iconColor ? { color: iconColor } : undefined })
+              : null,
         hostTitle
           ? E(ui.MarqueeText, { className: 'bw-row-label _title bw-title', ref: hostTitleRef }, title)
           : E('span', { className: 'bw-row-label _title bw-title', ref: marquee.titleRef }, title),
@@ -3563,7 +3574,7 @@ window.__ModuleLoader__.load({
      * derives the contrasting pole from the effective font color, so a palette
      * flip keeps working without a re-render.
      */
-    function AppearanceControls({ value, onChange, allowIcon, t }) {
+    function AppearanceControls({ value, onChange, allowIcon, iconDefault = 'solid', t }) {
       const appearance = readAppearance(value)
       // Subscribe to the theme flip: a row may carry an `auto:N` token, and the
       // controls must show/preview the colour that token paints right now.
@@ -3582,7 +3593,8 @@ window.__ModuleLoader__.load({
       // the draft; the control shows the RESOLVED hex for the live theme.
       const iconColorRaw = appearance.iconColor || ''
       const iconColor = resolveColorValue(iconColorRaw, autoDark)
-      const iconMode = value && value.icon ? value.icon : 'solid'
+      // fusion: sessions default to no icon; folders/workspaces keep the solid folder.
+      const iconMode = value && value.icon ? value.icon : (iconDefault || 'solid')
       // The glyph this choice actually resolves to on THIS host: a value saved
       // before the host renamed its icon set still highlights a real cell.
       const activeGlyph = resolveIconName(iconMode)
@@ -3841,7 +3853,8 @@ window.__ModuleLoader__.load({
               E('div', { className: 'bw-hint' }, t('custom.icon.emojiHint')),
             )
             : E('div', { className: 'bw-icon-grid' },
-              ICON_PICKER_CHOICES.map((mode) => E('button', {
+              // fusion: solid/outline are folder-only glyphs; a session's no-icon state is `none`.
+              ICON_PICKER_CHOICES.filter((mode) => iconDefault !== 'none' || (mode !== 'solid' && mode !== 'outline')).map((mode) => E('button', {
                 key: mode,
                 type: 'button',
                 // A value saved before an alias flip still highlights the cell it
@@ -3891,11 +3904,12 @@ window.__ModuleLoader__.load({
      * Reset removes the entry outright.
      */
     function CustomizeDialog({ open, seedKey, initial, defaults, kind, onChange, onReset, onClose, t }) {
-      // Icons render only for workspace / workspace-folder rows. Session rows
-      // already carry the official status dot (pending/running/done) in the
-      // leading slot, and session sub-group rows have no icon either — so the
-      // icon grid is offered only where it actually displays.
-      const allowIcon = kind === 'folder' || kind === 'workspace'
+      // fusion: session rows can carry an icon too. They show it beside the
+      // status dot / leading seats, so neither piece of state is hidden;
+      // session sub-group rows still have no icon slot.
+      const allowIcon = kind === 'folder' || kind === 'workspace' || kind === 'session'
+      // Unset means no icon for a session, the solid folder for the others.
+      const defaultIcon = kind === 'session' ? 'none' : 'solid'
       const fallback = readAppearance(defaults)
       const [draft, setDraft] = React.useState(DEFAULT_APPEARANCE)
       // The seed reads the CURRENT initial through a ref, and the effect keys
@@ -3910,11 +3924,14 @@ window.__ModuleLoader__.load({
         if (!open) return
         const seed = initialRef.current
         const base = readAppearance(seed)
-        setDraft({ ...base, icon: (seed && seed.icon) || 'solid' })
+        // fusion: a session never falls back to the folder-only solid/outline.
+        const seedIcon = seed && seed.icon
+        const normalizedIcon = kind === 'session' && (seedIcon === 'solid' || seedIcon === 'outline') ? 'none' : seedIcon
+        setDraft({ ...base, icon: normalizedIcon || defaultIcon })
       }, [open, seedKey])
       if (!open) return null
       const unchanged = APPEARANCE_FIELDS.every((field) => draft[field] === fallback[field])
-        && (!allowIcon || (draft.icon || 'solid') === 'solid')
+        && (!allowIcon || (draft.icon || defaultIcon) === defaultIcon)
       const commit = () => {
         const entry = {
           color: draft.color,
@@ -3924,7 +3941,7 @@ window.__ModuleLoader__.load({
           stroke: draft.stroke,
           strokeWidth: draft.strokeWidth,
           iconColor: draft.iconColor,
-          ...(allowIcon ? { icon: draft.icon || 'solid' } : {}),
+          ...(allowIcon ? { icon: draft.icon || defaultIcon } : {}),
         }
         onChange(unchanged ? null : entry)
         onClose()
@@ -3948,8 +3965,9 @@ window.__ModuleLoader__.load({
             // patch.icon must WIN: the trailing fallback only fills the
             // field readAppearance drops, never overrides a fresh pick
             // (issue #9: the old spelling made the icon grid a no-op).
-            onChange: (patch) => setDraft((prev) => ({ ...readAppearance(prev), ...patch, icon: patch.icon || prev.icon || 'solid' })),
+            onChange: (patch) => setDraft((prev) => ({ ...readAppearance(prev), ...patch, icon: patch.icon || prev.icon || defaultIcon })),
             allowIcon,
+            iconDefault,
             t,
           }),
         ),
@@ -7032,6 +7050,9 @@ window.__ModuleLoader__.load({
           dragEvents: workspaceId && !session.archived ? sessionDragEvents(session, workspaceId) : undefined,
           dragActive: drag !== null,
           custStyle: rowStyleOf('session:' + session.id),
+          // fusion: only an explicitly stored icon reaches SessionRow; an
+          // absent value means "no custom icon", not the folder default.
+          iconMode: (styleEntry('session:' + session.id) || {}).icon,
           iconColor: rowIconColorOf('session:' + session.id),
           sessionActions,
           leadingSeats,
@@ -8491,7 +8512,7 @@ window.__ModuleLoader__.load({
           seedKey: customize ? customize.entryKey : undefined,
           defaults: defaultAppearance,
           initial: customize
-            ? { ...appearanceOf(customize.entryKey), icon: (styleEntry(customize.entryKey) || {}).icon || 'solid' }
+            ? { ...appearanceOf(customize.entryKey), icon: (styleEntry(customize.entryKey) || {}).icon || (customize.kind === 'session' ? 'none' : 'solid') }
             : undefined,
           onChange: (style) => { if (customize) shared.setStyling(customize.entryKey, style) },
           onReset: () => { if (customize) shared.setStyling(customize.entryKey, null) },

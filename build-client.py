@@ -1094,6 +1094,153 @@ def apply_appearance_locale_patch(text: str) -> str:
     return out
 
 
+# ---------------------------------------------------------------------------
+# 9. Session icons: every session row may carry an explicit icon.
+#
+# `allowIcon` previously gated the icon picker on folder/workspace only, and
+# the session row had no icon slot. The feature is deliberately additive:
+#   - an unset session icon is "no icon" (`none`), never the folder `solid`;
+#   - the picker hides the folder-only solid/outline presets for sessions;
+#   - the row keeps its existing status dot / leading seats: a custom icon
+#     sits beside them in the same leading cell, it never replaces them;
+#   - folder/workspace defaults (`solid`) and the settings page are untouched.
+# The data model (DEFAULT_APPEARANCE / APPEARANCE_FIELDS / readAppearance /
+# mergeAppearance) is not changed; `icon` remains an entry field owned by the
+# CustomizeDialog commit, exactly like it already was for folder/workspace.
+# ---------------------------------------------------------------------------
+
+SESSION_ICON_PATCHES = [
+    (
+        "    function AppearanceControls({ value, onChange, allowIcon, t }) {\n",
+        "    function AppearanceControls({ value, onChange, allowIcon, iconDefault = 'solid', t }) {\n",
+        "controls signature",
+    ),
+    (
+        "      const iconMode = value && value.icon ? value.icon : 'solid'\n",
+        "      // fusion: sessions default to no icon; folders/workspaces keep the solid folder.\n"
+        "      const iconMode = value && value.icon ? value.icon : (iconDefault || 'solid')\n",
+        "controls icon default",
+    ),
+    (
+        "              ICON_PICKER_CHOICES.map((mode) => E('button', {\n",
+        "              // fusion: solid/outline are folder-only glyphs; a session's no-icon state is `none`.\n"
+        "              ICON_PICKER_CHOICES.filter((mode) => iconDefault !== 'none' || (mode !== 'solid' && mode !== 'outline')).map((mode) => E('button', {\n",
+        "controls picker filter",
+    ),
+    (
+        "      // Icons render only for workspace / workspace-folder rows. Session rows\n"
+        "      // already carry the official status dot (pending/running/done) in the\n"
+        "      // leading slot, and session sub-group rows have no icon either \u2014 so the\n"
+        "      // icon grid is offered only where it actually displays.\n"
+        "      const allowIcon = kind === 'folder' || kind === 'workspace'\n",
+        "      // fusion: session rows can carry an icon too. They show it beside the\n"
+        "      // status dot / leading seats, so neither piece of state is hidden;\n"
+        "      // session sub-group rows still have no icon slot.\n"
+        "      const allowIcon = kind === 'folder' || kind === 'workspace' || kind === 'session'\n"
+        "      // Unset means no icon for a session, the solid folder for the others.\n"
+        "      const defaultIcon = kind === 'session' ? 'none' : 'solid'\n",
+        "dialog allowIcon",
+    ),
+    (
+        "        const seed = initialRef.current\n"
+        "        const base = readAppearance(seed)\n"
+        "        setDraft({ ...base, icon: (seed && seed.icon) || 'solid' })\n",
+        "        const seed = initialRef.current\n"
+        "        const base = readAppearance(seed)\n"
+        "        // fusion: a session never falls back to the folder-only solid/outline.\n"
+        "        const seedIcon = seed && seed.icon\n"
+        "        const normalizedIcon = kind === 'session' && (seedIcon === 'solid' || seedIcon === 'outline') ? 'none' : seedIcon\n"
+        "        setDraft({ ...base, icon: normalizedIcon || defaultIcon })\n",
+        "dialog seed",
+    ),
+    (
+        "        && (!allowIcon || (draft.icon || 'solid') === 'solid')\n",
+        "        && (!allowIcon || (draft.icon || defaultIcon) === defaultIcon)\n",
+        "dialog unchanged",
+    ),
+    (
+        "          ...(allowIcon ? { icon: draft.icon || 'solid' } : {}),\n",
+        "          ...(allowIcon ? { icon: draft.icon || defaultIcon } : {}),\n",
+        "dialog commit",
+    ),
+    (
+        "            onChange: (patch) => setDraft((prev) => ({ ...readAppearance(prev), ...patch, icon: patch.icon || prev.icon || 'solid' })),\n",
+        "            onChange: (patch) => setDraft((prev) => ({ ...readAppearance(prev), ...patch, icon: patch.icon || prev.icon || defaultIcon })),\n",
+        "dialog onChange",
+    ),
+    (
+        "            allowIcon,\n"
+        "            t,\n"
+        "          }),\n",
+        "            allowIcon,\n"
+        "            iconDefault,\n"
+        "            t,\n"
+        "          }),\n",
+        "dialog controls call",
+    ),
+    (
+        "            ? { ...appearanceOf(customize.entryKey), icon: (styleEntry(customize.entryKey) || {}).icon || 'solid' }\n",
+        "            ? { ...appearanceOf(customize.entryKey), icon: (styleEntry(customize.entryKey) || {}).icon || (customize.kind === 'session' ? 'none' : 'solid') }\n",
+        "dialog initial",
+    ),
+    (
+        "    function SessionRow({ node, depth, nested, current, onOpen, onContextMenu, now, dropHalf, dragEvents, dragActive, custStyle, iconColor, breathing, sessionActions, leadingSeats, dataRowKey, selecting, selected, onSelectToggle, t, useContextMenu, useContextMenuOpener, useContextMenuTarget, renderFactorySlot }) {\n",
+        "    function SessionRow({ node, depth, nested, current, onOpen, onContextMenu, now, dropHalf, dragEvents, dragActive, custStyle, iconMode, iconColor, breathing, sessionActions, leadingSeats, dataRowKey, selecting, selected, onSelectToggle, t, useContextMenu, useContextMenuOpener, useContextMenuTarget, renderFactorySlot }) {\n",
+        "SessionRow signature",
+    ),
+    (
+        "          custStyle: rowStyleOf('session:' + session.id),\n"
+        "          iconColor: rowIconColorOf('session:' + session.id),\n",
+        "          custStyle: rowStyleOf('session:' + session.id),\n"
+        "          // fusion: only an explicitly stored icon reaches SessionRow; an\n"
+        "          // absent value means \"no custom icon\", not the folder default.\n"
+        "          iconMode: (styleEntry('session:' + session.id) || {}).icon,\n"
+        "          iconColor: rowIconColorOf('session:' + session.id),\n",
+        "session call site",
+    ),
+    (
+        "      const leadingSpacer = nested && !leadingMarker && !selecting\n"
+        "      const hasLeading = !!leadingMarker || selecting || leadingSpacer\n",
+        "      // fusion: an explicit session icon shares the leading slot. It never\n"
+        "      // replaces the status dot / leading seats; they render as siblings so a\n"
+        "      // running session keeps its state, and `none`/unset renders nothing.\n"
+        "      const customIcon = iconMode ? iconOf(iconMode, false) : null\n"
+        "      const leadingSpacer = nested && !leadingMarker && !selecting && !customIcon\n"
+        "      const hasLeading = !!leadingMarker || selecting || leadingSpacer || !!customIcon\n",
+        "SessionRow leading slot",
+    ),
+    (
+        "        leadingMarker\n"
+        "          ? E('span', { className: 'bw-row-icon', title: primary ? primary.label : undefined, style: iconColor ? { color: iconColor } : undefined }, leadingMarker)\n"
+        "          : leadingSpacer\n"
+        "            ? E('span', { className: 'bw-row-icon', 'aria-hidden': true, style: iconColor ? { color: iconColor } : undefined })\n"
+        "            : null,\n",
+        "        customIcon\n"
+        "          ? E('span', {\n"
+        "            className: 'bw-row-icon',\n"
+        "            title: primary ? primary.label : undefined,\n"
+        "            // fusion: widen the cell only when the icon and a status/seat share it.\n"
+        "            style: { ...(iconColor ? { color: iconColor } : null), width: 'auto', gap: '2px' },\n"
+        "          }, customIcon, leadingMarker || null)\n"
+        "          : leadingMarker\n"
+        "            ? E('span', { className: 'bw-row-icon', title: primary ? primary.label : undefined, style: iconColor ? { color: iconColor } : undefined }, leadingMarker)\n"
+        "            : leadingSpacer\n"
+        "              ? E('span', { className: 'bw-row-icon', 'aria-hidden': true, style: iconColor ? { color: iconColor } : undefined })\n"
+        "              : null,\n",
+        "SessionRow leading render",
+    ),
+]
+
+
+def apply_session_icon_patch(better: str) -> str:
+    """Let session rows pick an icon and render it beside their leading state."""
+    out = better
+    for anchor, replacement, label in SESSION_ICON_PATCHES:
+        assert out.count(anchor) == 1, f"session icon anchor {label}: {out.count(anchor)} matches"
+        out = out.replace(anchor, replacement, 1)
+    return out
+
+
 def apply_worktree_patch(better: str) -> str:
     """Bridge the live git-worktrees route into BetterBrowser's root rows."""
 
@@ -1235,6 +1382,8 @@ def main() -> int:
     better = apply_icon_color_patch(better)
     # Customize dialog IA: must run AFTER the iconColor field is injected.
     better = apply_appearance_ia_patch(better)
+    # Session icon selection + leading-slot rendering.
+    better = apply_session_icon_patch(better)
     better = apply_form_id_patch(better)
 
     # ---- 1. coding: strip its esbuild wrapper (its module/exports bindings too) —
