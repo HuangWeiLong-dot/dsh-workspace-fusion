@@ -71,6 +71,45 @@ import {
   registerWorkspacePresetApi,
 } from './coding/workspace-presets.js'
 
+/**
+ * The schemastery module, resolved LAZILY: it is a PEER, so a profile whose
+ * node_modules does not hoist it — the desktop app's bundled runtime, or any
+ * install that resolved the peers elsewhere — would otherwise fail a static
+ * import at the top of this file. The Loader treats a failed plugin import as
+ * a non-fatal skip (ctx.logger.error + no fiber), so the row would silently
+ * never mount: no host half, no dsh.client scan, no client bundle in the boot
+ * graph. Deferring the import hides the schema where the module is absent
+ * instead of killing the row. Null when unresolvable.
+ */
+let Schema = null
+try {
+  Schema = (await import('@deepseek-ai/schemastery')).default
+} catch (error) {
+  Schema = null
+  console.warn(
+    '[dsh-workspace-fusion] @deepseek-ai/schemastery is not resolvable here; the row Config surface is absent'
+    + ' (the browser features do not depend on it): ' + (error && error.message || String(error)),
+  )
+}
+
+/**
+ * Row Config = the settings surface on the host. Values persist in this
+ * profile's plugin patch. Every field is volatile so the settings card can
+ * live-edit it without a remount: the host `write()` throws
+ * `Config field "…" is not volatile` for any non-volatile path.
+ * Absent when schemastery is unresolvable (cordis then passes the row config
+ * through unvalidated; the browser half reads every value with its own
+ * fallbacks either way).
+ */
+export const Config = Schema === null
+  ? undefined
+  : Schema.object({
+    statusPulse: Schema.boolean().default(true).volatile(),
+    styling: Schema.dict(Schema.any()).default({}).volatile(),
+    appearance: Schema.dict(Schema.any()).default({}).volatile(),
+    worktreeRoots: Schema.array(Schema.string()).default([]).volatile(),
+  })
+
 export const name = 'dsh-workspace-fusion'
 
 /**
