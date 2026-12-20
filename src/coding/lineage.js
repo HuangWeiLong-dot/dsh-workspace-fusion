@@ -1,6 +1,6 @@
 import { mkdir, readFile, rename, stat, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { dshHomePath } from '@deepseek-ai/dsh-home-paths';
+import { dshHomePath } from './dsh-home.js';
 export const LINEAGE_FILE_VERSION = 1;
 /** 路径规范化:统一 POSIX 分隔符作为血缘 key(Windows 反斜杠归一)。 */
 export function lineageKey(path) {

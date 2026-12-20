@@ -57,9 +57,6 @@
     "@deepseek-ai/schemastery": "^3.19.0",
     "zod": "^4.4.3"
   },
-  "dependencies": {
-    "@deepseek-ai/dsh-home-paths": "0.2.2-rc.1"
-  },
   "repository": {
     "type": "git",
     "url": "https://github.com/HuangWeiLong-dot/dsh-workspace-fusion.git"

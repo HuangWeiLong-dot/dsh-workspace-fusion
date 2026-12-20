@@ -2,7 +2,7 @@ import { readdir, lstat, rm, readFile, mkdir } from 'node:fs/promises';
 import { join, dirname, basename } from 'node:path';
 import { spawn } from 'node:child_process';
 import { connectionRejection } from './route-guard.js';
-import { dshHomePath } from '@deepseek-ai/dsh-home-paths';
+import { dshHomePath } from '../dsh-home.js';
 import { parseWorktreeList, runGit, runGitBuffer } from '../git.js';
 import { changelistKey, createFileChangelistStore, createList, deleteList, moveFile } from '../changelist.js';
 import { noteKey, addNote, updateNote, deleteNote, notesForFile, createLineNotesStore } from '../line-notes.js';

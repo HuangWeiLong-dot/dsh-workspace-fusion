@@ -1,6 +1,6 @@
 import { mkdir, readFile, rename, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { dshHomePath } from '@deepseek-ai/dsh-home-paths';
+import { dshHomePath } from './dsh-home.js';
 export const SESSION_LINEAGE_FILE_VERSION = 1;
 /** harness home 下的 session-lineage.json,原子写(与 worktree-lineage.json 同款纪律)。 */
 export function createFileSessionLineageStore(homeDir = dshHomePath()) {
