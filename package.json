@@ -1,6 +1,6 @@
 {
   "name": "dsh-workspace-fusion",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "DeepSeek Harness workspace fusion: highly customisable sidebar tree + coding workbench (Explorer / Git / Diff / Edit) + git worktree & branch management with GitHub-style labels.",
   "type": "module",
   "main": "src/index.js",
